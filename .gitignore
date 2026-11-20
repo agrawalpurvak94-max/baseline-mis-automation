@@ -45,3 +45,6 @@ build/
 venv/
 Thumbs.db
 .DS_Store
+
+# Phase B3.3 -- a live Finance UI process's own PID file; never version-controlled.
+tools/mis_tester_ui/mis-ui.pid
