@@ -1,0 +1,29 @@
+{
+ "note": "Pins taken 2026-10-22 at the start of the Q-026/Q-027 design task. The V3 review scripts and the V3 reconciliation report must stay byte-identical; changes need a new revision file and an explicit owner-approved re-pin.",
+ "files": {
+  "sql/draft/review_v3/DRAFT_01_bootstrap_medreichmis_dev_REVIEW_V3.sql": {
+   "sha256": "a38d6d9705f5cd1bf5327d87d4b1052543b3ce7a479a405f9197d40b8a7b3537",
+   "bytes": 23234
+  },
+  "sql/draft/review_v3/DRAFT_02_spike_principal_medreichmis_dev_REVIEW_V3.sql": {
+   "sha256": "9170ff77cb7e033860d5f77a0de10b0e76a30403c9a4f4c5dccd343c4a900817",
+   "bytes": 22603
+  },
+  "sql/draft/review_v3/DRAFT_98_teardown_spike_principal_medreichmis_dev_REVIEW_V3.sql": {
+   "sha256": "a64d68f0cb4db86539f808d11c09b59524d20a4e3696850631632575b9957d7b",
+   "bytes": 19761
+  },
+  "sql/draft/review_v3/DRAFT_99_teardown_medreichmis_dev_REVIEW_V3.sql": {
+   "sha256": "9f822f4587b7db5d7470b65fa8edd40b005453904de41d103334a63f4d605b07",
+   "bytes": 12101
+  },
+  "docs/sql/SQL_DRAFT_V2_REVIEW_AND_RECONCILIATION.md": {
+   "sha256": "e01246591a1cba21722163ef63de6239ae49070ab62089937d5131c205dd02a2",
+   "bytes": 36685
+  },
+  "docs/sql/SQL_BOOTSTRAP_REVIEW_NOTE.md": {
+   "sha256": "c1698fe47205d9b2b9d6e91f2fe574d5c65a5baf3626c119f99aa5b71af4c302",
+   "bytes": 3644
+  }
+ }
+}

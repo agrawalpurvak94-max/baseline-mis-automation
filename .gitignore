@@ -1,0 +1,47 @@
+# MIS dev workspace -- never commit runtime artefacts, evidence, credentials
+test-output/
+jobs/
+pycache/
+secrets/
+certs/
+*.pwd
+*.pem
+*.key
+*.env
+*.local.sql
+__pycache__/
+*.pyc
+~$*
+*.xlsx
+*.xlsm
+
+# Phase B2 (2026-11-20) additions -- real run-history, logs, DB exports, backups, local caches.
+# Ignoring a path only stops FUTURE tracking; it never removes history already committed elsewhere
+# (this repo itself has no commits yet -- see docs/deployment/DEPLOYMENT_GUIDE.md and the Phase A/B2
+# reports -- so nothing below has ever been tracked here, but the rule must exist before any first
+# commit is made).
+tools/mis_tester_ui/results/
+*.log
+rollback/*/db/
+*.bak
+*.bacpac
+*.sqlite
+*.sqlite3
+*.mdf
+*.ldf
+.env.local
+.env.*.local
+
+# Phase B3 (staging-prep) additions -- defensive coverage for caches/build artefacts and OS
+# cruft not yet seen on disk in this repo, so a customer clone never picks them up either.
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+*.egg-info/
+node_modules/
+dist/
+build/
+.venv/
+venv/
+Thumbs.db
+.DS_Store

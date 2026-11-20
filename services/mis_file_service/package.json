@@ -1,0 +1,16 @@
+{
+  "name": "medreich-file-service",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Restricted, authenticated HTTPS file-access service standing in for the customer's on-premises file server (Inventory Automation local replica; shared image, per-project container + bind mount).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

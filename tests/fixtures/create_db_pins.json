@@ -1,0 +1,13 @@
+{
+ "note": "Pins of the reviewed MedreichMIS_Dev creation script and owner-run runner (2026-10-22). Any change needs a new revision, a new pin and the owner re-confirming the hash.",
+ "files": {
+  "sql/draft/create_db/CREATE_MedreichMIS_Dev_empty_database_REVIEW.sql": {
+   "sha256": "18cf7cebae314a1f3345aa8853cf5715887a2267946b87e69d233abe15c40af9",
+   "bytes": 16710
+  },
+  "sql/draft/create_db/Invoke-CreateMedreichMisDev.ps1": {
+   "sha256": "0b48f8e3e7e4ae7a181216a0ec7049d2243253d37423cc55a08d7cfc3626f526",
+   "bytes": 28843
+  }
+ }
+}

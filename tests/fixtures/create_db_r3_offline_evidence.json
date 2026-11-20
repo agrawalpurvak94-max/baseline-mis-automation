@@ -1,0 +1,11 @@
+{
+ "note": "Hash-pinned OFFLINE evidence for runner r3 (exact-confirmation revision), produced by running the runner's own -Mode SelfTest (real comparison functions on 41 controlled fixtures, 14 AST flow checks, 41 typed-confirmation checks that evaluate the runner's own confirmation condition), six negative controls on broken copies, and one real run with a wrong script hash. No SQL connection was made. Supersedes final_20261023T120631 (bound to the previous r3 hash d3d5f08c62725757acf99dd04ee8667889cbe9e2dc53871951baee41c053a7f8), which is kept on disk. Regenerate (new folder) when the runner changes.",
+ "runner_sha256": "348c7bae8c0fe59eeb1c98cdac96d6ca57a5c3e5e3f7a935d3d9ac9b4cbf305e",
+ "bundle": "test-output/evidence/create_medreichmis_dev_r3_offline/confirm_fix_20261023T064721",
+ "files": {
+  "test-output/evidence/create_medreichmis_dev_r3_offline/confirm_fix_20261023T064721/hash_mismatch_run/20261023T064847_PreflightOnly/report.md": "e1c28f9f92acad72fbccd3462ab44dabdd984e5874aef48ed8f828e05513b2f7",
+  "test-output/evidence/create_medreichmis_dev_r3_offline/confirm_fix_20261023T064721/hash_mismatch_run/20261023T064847_PreflightOnly/run_log.txt": "6bc53403b076c37938feea7cefee509382a6473fbae927e23b8a2283d300be09",
+  "test-output/evidence/create_medreichmis_dev_r3_offline/confirm_fix_20261023T064721/negative_controls.txt": "7ed1c74ffb778a4cdefe68c821c76a8dc4c88a9a20789be9f5d5f6d6c4151210",
+  "test-output/evidence/create_medreichmis_dev_r3_offline/confirm_fix_20261023T064721/selftest_report.json": "2f3cff66234b59912555f9f7d2b196a864512108ea21682267d4c24fc01cefa5"
+ }
+}

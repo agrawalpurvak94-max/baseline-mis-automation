@@ -1,0 +1,569 @@
+{
+  "name": "MIS-WF-2 - TB Current Month",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "743a7c79-f4b4-5ff6-9e0a-f9f606eda1e6",
+      "name": "When Executed by WF-6",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -620,
+        40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "5dded610-30a0-5010-9f42-1f1cf294f660",
+      "name": "Manual Trigger (non-production)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -620,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "51776469-984d-5cb1-9c76-5c3b2683bce6",
+              "name": "period",
+              "value": "={{ $('Manual Trigger (non-production)').isExecuted ? '2026-07' : String($json.reporting_period ?? $json.period ?? '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "6b1373b2-039e-54d1-86f2-495c68ccd11a",
+              "name": "mode",
+              "value": "={{ $('Manual Trigger (non-production)').isExecuted ? 'TEST' : String($json.mode ?? 'TEST').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "e3cfd2e1-1fd2-5328-967b-d3f48c61db98",
+              "name": "company_code",
+              "value": "={{ $('Manual Trigger (non-production)').isExecuted ? '1000' : String($json.company_code ?? '1000').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "c80e938a-52a2-51ce-a6fe-9b0bf1e8bc33",
+              "name": "file_name",
+              "value": "={{ $('Manual Trigger (non-production)').isExecuted ? 'MIS_RAWTB_2026-07.xlsx' : String($json.file_name ?? '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "9c389a2b-6ee4-5db2-b48f-2b99128b3914",
+              "name": "source_kind",
+              "value": "={{ $('Manual Trigger (non-production)').isExecuted ? 'CLIENT_WORKBOOK' : String($json.source_kind ?? 'CLIENT_WORKBOOK').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "30689001-c194-5024-b22b-cc61b53067d5",
+              "name": "raw_tb_source_sheet",
+              "value": "={{ $('Manual Trigger (non-production)').isExecuted ? 'RAW TB' : String($json.raw_tb_source_sheet ?? 'RAW TB').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "d6c01c56-a62e-55d6-980f-fbde23b4e386",
+              "name": "require_budget",
+              "value": "={{ String($json.require_budget ?? '1').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "81ad4fc6-4e50-5f3c-92fc-f3269ddfdf20",
+              "name": "config_version",
+              "value": "={{ String($json.config_version ?? 'V0015').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "22e8c54e-7a6e-5372-8a72-83a4d3697ac7",
+              "name": "file_service_base_url",
+              "value": "={{ $env.MIS_FILE_SERVICE_URL || 'https://medreich-mis-file-service:8443' }}",
+              "type": "string"
+            },
+            {
+              "id": "0033ba6e-5ca9-5ed4-a3e7-c60bda0dcf84",
+              "name": "builder_base_url",
+              "value": "={{ $env.MIS_BUILDER_URL || 'https://medreich-mis-workbook-builder:8443' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2ab0e24f-8281-5f47-a21e-320a949bfd62",
+      "name": "Load WF-2 Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -400,
+        130
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-2 Config').first().json.file_service_base_url }}/files/input/{{ encodeURIComponent($('Load WF-2 Config').first().json.file_name) }}/metadata",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "eafab66f-6521-5fbc-b7a2-f0746d9516ea",
+      "name": "Get Input Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -180,
+        130
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=DECLARE @rid nvarchar(40); EXEC mis.usp_run_create @company_code = N'{{ String($('Load WF-2 Config').first().json.company_code ?? '').replace(/'/g, \"''\") }}', @mode = '{{ $('Load WF-2 Config').first().json.mode }}', @trigger_type = 'MANUAL', @period_label = N'{{ String($('Load WF-2 Config').first().json.period ?? '').replace(/'/g, \"''\") }}', @run_id_out = @rid OUTPUT, @emit = 0; EXEC mis.usp_wf2_open @run_id = @rid, @reporting_period = N'{{ String($('Load WF-2 Config').first().json.period ?? '').replace(/'/g, \"''\") }}', @raw_tb_source_sheet = N'{{ String($('Load WF-2 Config').first().json.raw_tb_source_sheet ?? '').replace(/'/g, \"''\") }}', @source_kind = '{{ $('Load WF-2 Config').first().json.source_kind }}', @source_file = N'{{ String($('Load WF-2 Config').first().json.file_name ?? '').replace(/'/g, \"''\") }}', @source_sha256 = N'{{ String(($('Get Input Metadata').first().json.body?.sha256 ?? '') ?? '').replace(/'/g, \"''\") }}', @config_version = N'{{ String($('Load WF-2 Config').first().json.config_version ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "bfd88a51-6c05-57f2-a4f7-17d3f54a1b96",
+      "name": "Create Run + Open WF-2",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        40,
+        130
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "49851a05-ab2d-5274-aaeb-8d90f2c565cc",
+              "leftValue": "={{ $json.open_action }}",
+              "rightValue": "RUN",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9cbba150-b497-5f0e-a662-0f6c7f2e2bfb",
+      "name": "Submission Accepted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        260,
+        130
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-2 Config').first().json.file_service_base_url }}/files/input/{{ encodeURIComponent($('Load WF-2 Config').first().json.file_name) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 600000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": false,
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "1ae23f68-0e86-5021-9e1c-f4b24ff4284a",
+      "name": "Read Input Workbook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        40
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load WF-2 Config').first().json.builder_base_url }}/v1/phases/mis_wf1_inputs/validate?run_id={{ encodeURIComponent($('Create Run + Open WF-2').first().json.run_id) }}&file_name={{ encodeURIComponent($('Load WF-2 Config').first().json.file_name) }}&raw_tb_sheet={{ encodeURIComponent($('Load WF-2 Config').first().json.raw_tb_source_sheet) }}&strict=1&require_budget={{ encodeURIComponent($('Load WF-2 Config').first().json.require_budget) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 600000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": false
+            }
+          }
+        },
+        "contentType": "binaryData",
+        "inputDataFieldName": "data"
+      },
+      "id": "4918e428-c171-5a57-809e-fa75b731ee70",
+      "name": "Parse RAW TB (shared builder)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        40
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS Workbook Builder API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf2_stage_cells @run_id = N'{{ String($('Create Run + Open WF-2').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @cells_json = N'{{ String(JSON.stringify(($('Parse RAW TB (shared builder)').first().json.cells ?? []).filter(c => c.s === 'RAW_TB')) ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "93dfb8ce-f4ec-59f6-8cac-af4952ab8872",
+      "name": "Stage Cells",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        40
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "d86c5e43-e97f-5251-ae76-d519b220b9fe",
+              "leftValue": "={{ String($('Parse RAW TB (shared builder)').first().json.validation_ok) }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f48ec488-7935-5b78-87cd-4b866f430b35",
+      "name": "Validation Passed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_run_begin_step @run_id = N'{{ String($('Create Run + Open WF-2').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-2', @n8n_execution_id = N'{{ String($execution.id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf2_build_lines @run_id = N'{{ String($('Create Run + Open WF-2').first().json.run_id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf2_classify @run_id = N'{{ String($('Create Run + Open WF-2').first().json.run_id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf2_reconcile @run_id = N'{{ String($('Create Run + Open WF-2').first().json.run_id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf2_finish @run_id = N'{{ String($('Create Run + Open WF-2').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "461aa3f8-2dc1-57e7-a0cb-e1baa89f87e2",
+      "name": "Build + Classify + Reconcile + Finish",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        40
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf_record_failure @run_id = N'{{ String((() => { try { return $json.run_id || $('Create Run + Open WF-2').first().json.run_id || ''; } catch (e) { return $json.run_id || ''; } })() ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-2', @failed_node = N'{{ String($prevNode.name ?? '').replace(/'/g, \"''\") }}', @message = N'{{ String((() => { const out = []; const add = (n) => { try { if (!$(n).isExecuted) return; for (const it of $(n).all()) { const e = it.json.error; if (e) out.push(n + ': ' + (typeof e === 'string' ? e : [e.httpCode ? 'HTTP ' + e.httpCode : '', e.message].filter(x => x).join(' | '))); } } catch (x) {} }; ['Get Input Metadata','Create Run + Open WF-2','Read Input Workbook','Parse RAW TB (shared builder)','Stage Cells','Build + Classify + Reconcile + Finish'].forEach(add); return out.length ? out.join(' ;; ') : 'WF-2 failed at ' + ($prevNode.name ?? 'unknown'); })() ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "4abbf41c-b8f1-5af9-9244-45a74dfe3792",
+      "name": "Record WF-2 Failure",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        260
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ $json.message ?? 'WF-2 failed' }}"
+      },
+      "id": "b5b71cbc-11bd-53ce-83bc-409e45debd67",
+      "name": "Stop: WF-2 failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1580,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "When Executed by WF-6": {
+      "main": [
+        [
+          {
+            "node": "Load WF-2 Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger (non-production)": {
+      "main": [
+        [
+          {
+            "node": "Load WF-2 Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load WF-2 Config": {
+      "main": [
+        [
+          {
+            "node": "Get Input Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Input Metadata": {
+      "main": [
+        [
+          {
+            "node": "Create Run + Open WF-2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-2 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Run + Open WF-2": {
+      "main": [
+        [
+          {
+            "node": "Submission Accepted?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-2 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submission Accepted?": {
+      "main": [
+        [
+          {
+            "node": "Read Input Workbook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-2 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Input Workbook": {
+      "main": [
+        [
+          {
+            "node": "Parse RAW TB (shared builder)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-2 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse RAW TB (shared builder)": {
+      "main": [
+        [
+          {
+            "node": "Stage Cells",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-2 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stage Cells": {
+      "main": [
+        [
+          {
+            "node": "Validation Passed?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-2 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validation Passed?": {
+      "main": [
+        [
+          {
+            "node": "Build + Classify + Reconcile + Finish",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-2 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record WF-2 Failure": {
+      "main": [
+        [
+          {
+            "node": "Stop: WF-2 failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build + Classify + Reconcile + Finish": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Record WF-2 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "instanceId": "mis-on-prem"
+  },
+  "tags": []
+}

@@ -1,0 +1,23 @@
+﻿{
+    "note":  "Pointer to the PREPARATION evidence of the live n8n validation: hash-pinned expectations (fixed before execution), the four prepared MIS runs (state CREATED), the verifier negative control (nothing executed -\u003e NOT PASS) and a SQL-direct SIMULATED dry run (fake execution ids; NOT n8n evidence).",
+    "dir":  "test-output/evidence/live_n8n/20261023T084510",
+    "sha256":  {
+                   "pre/expected.json":  "b260c12a111c821ea0d6a86ac9ee99094b0f831a042c68bccffb33a91ecc4535",
+                   "pre/expected.sha256":  "82a2d949e3a916817ed474b72e91a4de4390021607f3b43acea127028c13832e",
+                   "pre/oracle_wf01.json":  "5c96ee87a4feea31a7d6f71d078c3c73e4d65fe9b2d843aa6c0915400462fc8e",
+                   "pre/oracle_wf02.json":  "b7447ee6f34b4d0c14c6a067bff4e0bfb481e67fed34d4220207d63de04db5ca",
+                   "pre/cases_meta.json":  "b4288392689c0c02a3a3bf0389003387bb236054f8fb5f84b46c2201bd12737a",
+                   "run/runs.json":  "2f7f53b86d8d54dada9ce05608dc867b0dca9524074f24d057af8349cdd3a03b",
+                   "_precheck/pre/expected.json":  "b260c12a111c821ea0d6a86ac9ee99094b0f831a042c68bccffb33a91ecc4535",
+                   "_precheck/pre/oracle_wf01.json":  "5c96ee87a4feea31a7d6f71d078c3c73e4d65fe9b2d843aa6c0915400462fc8e",
+                   "_precheck/pre/oracle_wf02.json":  "b7447ee6f34b4d0c14c6a067bff4e0bfb481e67fed34d4220207d63de04db5ca",
+                   "_precheck/run/runs.json":  "2f7f53b86d8d54dada9ce05608dc867b0dca9524074f24d057af8349cdd3a03b",
+                   "_precheck/live_sql_results.json":  "b948cafe0698abf42135c2a26af46d50e5796a2d22e7e78dc24bf162bc120205",
+                   "_dryrun_SIMULATED_not_n8n/pre/expected.json":  "b260c12a111c821ea0d6a86ac9ee99094b0f831a042c68bccffb33a91ecc4535",
+                   "_dryrun_SIMULATED_not_n8n/pre/oracle_wf01.json":  "5c96ee87a4feea31a7d6f71d078c3c73e4d65fe9b2d843aa6c0915400462fc8e",
+                   "_dryrun_SIMULATED_not_n8n/pre/oracle_wf02.json":  "b7447ee6f34b4d0c14c6a067bff4e0bfb481e67fed34d4220207d63de04db5ca",
+                   "_dryrun_SIMULATED_not_n8n/run/runs.json":  "11b8aba546fc919090748e878dc5e78abbe5718670ed7313c5fa4ae016731630",
+                   "_dryrun_SIMULATED_not_n8n/live_sql_results.json":  "b20b4e6bdff36483a62bcf5c810609d3f152f1800a9a4e705ff6b8c54b70bc53",
+                   "_dryrun_SIMULATED_not_n8n/executions.json":  "ee896463cd0e100993a56cd5ccc7e7fd6bf69ad3e97da6a4534b9e89b9d91ad5"
+               }
+}

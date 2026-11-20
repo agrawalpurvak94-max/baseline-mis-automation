@@ -1,0 +1,923 @@
+{
+  "name": "MIS-WF-6 - Master Orchestrator",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a0ec483a-1042-53be-9d9d-b7be9a8aac0f",
+      "name": "When Executed by Scheduler",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -860,
+        40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "e4fd6ebe-aadc-5dd8-bec4-2562d1095172",
+      "name": "Manual Trigger (non-production)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -860,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2de5cadb-551d-5b41-b4d2-ee7391a380eb",
+              "name": "period",
+              "value": "={{ String($json.reporting_period ?? $json.period ?? '2026-07').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "daec7bd2-2ed4-5d45-9d7b-df033626ffca",
+              "name": "mode",
+              "value": "={{ String($json.mode ?? 'TEST').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "cb741f5b-bc76-5850-9565-c781e486b218",
+              "name": "company_code",
+              "value": "={{ String($json.company_code ?? '1000').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "bbd10fbd-96ea-531f-b02d-95a54eea83be",
+              "name": "file_name",
+              "value": "={{ String($json.file_name ?? 'MIS_RAWTB_2026-07.xlsx').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "cf9c6bcb-25ce-5a95-b179-238fb8b90e21",
+              "name": "wf4_output_file_name",
+              "value": "={{ String($json.wf4_output_file_name ?? 'MIS_WF4OUTPUT_2026-07.xlsx').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "78bd05bd-bf90-57d9-8fbc-a9ff0a9a20d3",
+              "name": "raw_tb_source_sheet",
+              "value": "={{ String($json.raw_tb_source_sheet ?? 'RAW TB').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "2026c472-4e76-5c70-9262-e603fd1f0cd9",
+              "name": "require_budget",
+              "value": "={{ String($json.require_budget ?? '1').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "811519d4-d706-5d14-9d26-e87043f2cbb1",
+              "name": "file_service_base_url",
+              "value": "={{ $env.MIS_FILE_SERVICE_URL || 'https://medreich-mis-file-service:8443' }}",
+              "type": "string"
+            },
+            {
+              "id": "7b0b2bfb-d292-50ca-927c-57476311231d",
+              "name": "builder_base_url",
+              "value": "={{ $env.MIS_BUILDER_URL || 'https://medreich-mis-workbook-builder:8443' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a2670738-3551-55ad-829c-85c11a0798da",
+      "name": "Load WF-6 Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -620,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=DECLARE @rid nvarchar(40); EXEC mis.usp_run_create @company_code = N'{{ String($('Load WF-6 Config').first().json.company_code ?? '').replace(/'/g, \"''\") }}', @mode = '{{ $('Load WF-6 Config').first().json.mode }}', @trigger_type = 'MANUAL', @period_label = N'{{ String($('Load WF-6 Config').first().json.period ?? '').replace(/'/g, \"''\") }}', @run_id_out = @rid OUTPUT, @emit = 0; EXEC mis.usp_wf6_open @run_id = @rid, @reporting_period = N'{{ String($('Load WF-6 Config').first().json.period ?? '').replace(/'/g, \"''\") }}', @company_code = N'{{ String($('Load WF-6 Config').first().json.company_code ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "594a66be-c0b3-5056-8554-be3fb10db947",
+      "name": "Create Master Run + Open WF-6",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        -380,
+        120
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_MIS_WF1_ID",
+          "mode": "list",
+          "cachedResultName": "MIS-WF-1 - Inputs"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "reporting_period": "={{ $('Load WF-6 Config').first().json.period }}",
+            "mode": "={{ $('Load WF-6 Config').first().json.mode }}",
+            "company_code": "={{ $('Load WF-6 Config').first().json.company_code }}",
+            "file_name": "={{ $('Load WF-6 Config').first().json.file_name }}",
+            "source_kind": "CLIENT_WORKBOOK",
+            "raw_tb_source_sheet": "={{ $('Load WF-6 Config').first().json.raw_tb_source_sheet }}",
+            "budget_source_sheet": "Budget 26-27",
+            "require_budget": "={{ $('Load WF-6 Config').first().json.require_budget }}",
+            "config_version": "V0014"
+          }
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "53e9979e-d3cb-5b50-a6de-c6c2d9e92bfc",
+      "name": "Run WF-1",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -140,
+        30
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf6_record_child @run_id = N'{{ String($('Create Master Run + Open WF-6').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-1', @child_run_id = N'{{ String(($('Run WF-1').last().json.run_id ?? '') ?? '').replace(/'/g, \"''\") }}', @claimed_status = N'{{ String(($('Run WF-1').last().json.status ?? '') ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "be35ae0a-93ca-5547-966f-c756ba8a4a42",
+      "name": "Record WF-1",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        -140,
+        210
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_MIS_WF2_ID",
+          "mode": "list",
+          "cachedResultName": "MIS-WF-2 - TB Current Month"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "reporting_period": "={{ $('Load WF-6 Config').first().json.period }}",
+            "mode": "={{ $('Load WF-6 Config').first().json.mode }}",
+            "company_code": "={{ $('Load WF-6 Config').first().json.company_code }}",
+            "file_name": "={{ $('Load WF-6 Config').first().json.file_name }}",
+            "source_kind": "CLIENT_WORKBOOK",
+            "raw_tb_source_sheet": "={{ $('Load WF-6 Config').first().json.raw_tb_source_sheet }}",
+            "require_budget": "={{ $('Load WF-6 Config').first().json.require_budget }}",
+            "config_version": "V0015"
+          }
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "ab0672f5-c0bd-5c21-a120-59d267bb1336",
+      "name": "Run WF-2",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        80,
+        30
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf6_record_child @run_id = N'{{ String($('Create Master Run + Open WF-6').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-2', @child_run_id = N'{{ String(($('Run WF-2').last().json.run_id ?? '') ?? '').replace(/'/g, \"''\") }}', @claimed_status = N'{{ String(($('Run WF-2').last().json.status ?? '') ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "0c85ba3c-93e3-5317-a9a4-ccc670b9830b",
+      "name": "Record WF-2",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        210
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_MIS_WF3_ID",
+          "mode": "list",
+          "cachedResultName": "MIS-WF-3 - Mapping Currency Budget"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "reporting_period": "={{ $('Load WF-6 Config').first().json.period }}",
+            "mode": "={{ $('Load WF-6 Config').first().json.mode }}",
+            "company_code": "={{ $('Load WF-6 Config').first().json.company_code }}",
+            "file_name": "={{ $('Load WF-6 Config').first().json.file_name }}",
+            "source_kind": "CLIENT_WORKBOOK",
+            "raw_tb_source_sheet": "={{ $('Load WF-6 Config').first().json.raw_tb_source_sheet }}",
+            "budget_source_sheet": "Budget 26-27",
+            "require_budget": "={{ $('Load WF-6 Config').first().json.require_budget }}",
+            "config_version": "V0016"
+          }
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "8ae66a3c-2ba0-57fc-9058-f1bb046d40f3",
+      "name": "Run WF-3",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        300,
+        30
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf6_record_child @run_id = N'{{ String($('Create Master Run + Open WF-6').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-3', @child_run_id = N'{{ String(($('Run WF-3').last().json.run_id ?? '') ?? '').replace(/'/g, \"''\") }}', @claimed_status = N'{{ String(($('Run WF-3').last().json.status ?? '') ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "f234ea29-47c1-52f2-9b78-7fb329e27fec",
+      "name": "Record WF-3",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        300,
+        210
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_MIS_WF4_ID",
+          "mode": "list",
+          "cachedResultName": "MIS-WF-4 - Aggregation Report Generation"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "reporting_period": "={{ $('Load WF-6 Config').first().json.period }}",
+            "mode": "={{ $('Load WF-6 Config').first().json.mode }}",
+            "company_code": "={{ $('Load WF-6 Config').first().json.company_code }}",
+            "file_name": "={{ $('Load WF-6 Config').first().json.file_name }}",
+            "source_kind": "CLIENT_WORKBOOK",
+            "raw_tb_source_sheet": "={{ $('Load WF-6 Config').first().json.raw_tb_source_sheet }}",
+            "budget_source_sheet": "Budget 26-27",
+            "require_budget": "={{ $('Load WF-6 Config').first().json.require_budget }}",
+            "config_version": "V0017"
+          }
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "d4ae639d-ab33-5443-bcf7-c63de6002619",
+      "name": "Run WF-4",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        30
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf6_record_child @run_id = N'{{ String($('Create Master Run + Open WF-6').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-4', @child_run_id = N'{{ String(($('Run WF-4').last().json.run_id ?? '') ?? '').replace(/'/g, \"''\") }}', @claimed_status = N'{{ String(($('Run WF-4').last().json.status ?? '') ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "92151d6a-35b6-5ae8-b305-ce2e284acb82",
+      "name": "Record WF-4",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        210
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_MIS_WF5_ID",
+          "mode": "list",
+          "cachedResultName": "MIS-WF-5 - Plant-Level Reporting"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "reporting_period": "={{ $('Load WF-6 Config').first().json.period }}",
+            "mode": "={{ $('Load WF-6 Config').first().json.mode }}",
+            "company_code": "={{ $('Load WF-6 Config').first().json.company_code }}",
+            "wf4_output_file_name": "={{ $('Load WF-6 Config').first().json.wf4_output_file_name }}"
+          }
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "cc6b30c5-a340-5643-a36e-c88b265db3bb",
+      "name": "Run WF-5",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        740,
+        30
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf6_record_child @run_id = N'{{ String($('Create Master Run + Open WF-6').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-5', @child_run_id = N'{{ String(($('Run WF-5').last().json.run_id ?? '') ?? '').replace(/'/g, \"''\") }}', @claimed_status = N'{{ String(($('Run WF-5').last().json.status ?? '') ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "54f3694b-f1e1-52f9-a6e0-b4063b92d49d",
+      "name": "Record WF-5",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        740,
+        210
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf6_finish @run_id = N'{{ String($('Create Master Run + Open WF-6').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "1a8eab04-3a8c-5a9d-82ef-24209557a776",
+      "name": "Finish WF-6",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        30
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf6_prepare_workbook_payload @master_run_id = N'{{ String($('Create Master Run + Open WF-6').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "87ff8959-2d19-5859-8619-e0e097defcf6",
+      "name": "Prepare Final Workbook Payload",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1180,
+        30
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load WF-6 Config').first().json.builder_base_url }}/v1/phases/mis_wf6_finalize/build",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": true
+            }
+          }
+        },
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($('Prepare Final Workbook Payload').first().json) }}"
+      },
+      "id": "83b09860-6068-5db8-9e58-5f0abed748f4",
+      "name": "Build Final Workbook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1400,
+        30
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS Workbook Builder API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $('Load WF-6 Config').first().json.file_service_base_url }}/files/output/{{ encodeURIComponent($('Build Final Workbook').first().json.headers['x-output-file-name']) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": true
+            }
+          }
+        },
+        "contentType": "binaryData",
+        "inputDataFieldName": "data"
+      },
+      "id": "e8042d30-b146-5263-a63e-59b80bcc4d69",
+      "name": "Publish Final Workbook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1620,
+        30
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf6_record_publication @run_id = N'{{ String($('Create Master Run + Open WF-6').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @output_file = N'{{ String($('Build Final Workbook').first().json.headers['x-output-file-name'] ?? '').replace(/'/g, \"''\") }}', @output_sha256 = '{{ $('Build Final Workbook').first().json.headers['x-workbook-sha256'] }}', @verified_match = {{ String($('Build Final Workbook').first().json.headers['x-workbook-sha256']).toLowerCase() === String(($('Publish Final Workbook').first().json.body?.sha256 ?? $('Publish Final Workbook').first().json.headers['x-workbook-sha256'] ?? '')).toLowerCase() ? 1 : 0 }}; EXEC mis.usp_wf6c_run_dormant_audit @master_run_id = N'{{ String($('Create Master Run + Open WF-6').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @source_sha256 = N'{{ String(($('Prepare Final Workbook Payload').first().json.wf4_output_sha256 ?? '') ?? '').replace(/'/g, \"''\") }}', @output_sha256 = '{{ $('Build Final Workbook').first().json.headers['x-workbook-sha256'] }}'",
+        "options": {}
+      },
+      "id": "304205b1-09db-5904-b500-516a0dbb1666",
+      "name": "Record Final Publication + Dormant Audit",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1840,
+        30
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf_record_failure @run_id = N'{{ String((() => { try { return $json.run_id || $('Create Master Run + Open WF-6').first().json.run_id || ''; } catch (e) { return $json.run_id || ''; } })() ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-6', @failed_node = N'{{ String($prevNode.name ?? '').replace(/'/g, \"''\") }}', @message = N'{{ String((() => { const out = []; const add = (n) => { try { if (!$(n).isExecuted) return; for (const it of $(n).all()) { const e = it.json.error; if (e) out.push(n + ': ' + (typeof e === 'string' ? e : [e.httpCode ? 'HTTP ' + e.httpCode : '', e.message].filter(x => x).join(' | '))); } } catch (x) {} }; ['Create Master Run + Open WF-6','Run WF-1','Record WF-1','Run WF-2','Record WF-2','Run WF-3','Record WF-3','Run WF-4','Record WF-4','Run WF-5','Record WF-5','Finish WF-6','Prepare Final Workbook Payload','Build Final Workbook','Publish Final Workbook','Record Final Publication + Dormant Audit'].forEach(add); return out.length ? out.join(' ;; ') : 'WF-6 failed at ' + ($prevNode.name ?? 'unknown'); })() ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "7cb80d86-5aa0-56ff-b165-be6d84ee0773",
+      "name": "Record WF-6 Failure",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1840,
+        210
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ $json.message ?? 'WF-6 failed' }}"
+      },
+      "id": "c5a9cacd-05ec-5ce6-bb32-1a4a12f1ce5b",
+      "name": "Stop: WF-6 failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2060,
+        210
+      ]
+    }
+  ],
+  "connections": {
+    "When Executed by Scheduler": {
+      "main": [
+        [
+          {
+            "node": "Load WF-6 Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger (non-production)": {
+      "main": [
+        [
+          {
+            "node": "Load WF-6 Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load WF-6 Config": {
+      "main": [
+        [
+          {
+            "node": "Create Master Run + Open WF-6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Master Run + Open WF-6": {
+      "main": [
+        [
+          {
+            "node": "Run WF-1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record WF-6 Failure": {
+      "main": [
+        [
+          {
+            "node": "Stop: WF-6 failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run WF-1": {
+      "main": [
+        [
+          {
+            "node": "Record WF-1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record WF-1": {
+      "main": [
+        [
+          {
+            "node": "Run WF-2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run WF-2": {
+      "main": [
+        [
+          {
+            "node": "Record WF-2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record WF-2": {
+      "main": [
+        [
+          {
+            "node": "Run WF-3",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run WF-3": {
+      "main": [
+        [
+          {
+            "node": "Record WF-3",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record WF-3": {
+      "main": [
+        [
+          {
+            "node": "Run WF-4",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run WF-4": {
+      "main": [
+        [
+          {
+            "node": "Record WF-4",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record WF-4": {
+      "main": [
+        [
+          {
+            "node": "Run WF-5",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run WF-5": {
+      "main": [
+        [
+          {
+            "node": "Record WF-5",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record WF-5": {
+      "main": [
+        [
+          {
+            "node": "Finish WF-6",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish WF-6": {
+      "main": [
+        [
+          {
+            "node": "Prepare Final Workbook Payload",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Final Workbook Payload": {
+      "main": [
+        [
+          {
+            "node": "Build Final Workbook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Final Workbook": {
+      "main": [
+        [
+          {
+            "node": "Publish Final Workbook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish Final Workbook": {
+      "main": [
+        [
+          {
+            "node": "Record Final Publication + Dormant Audit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Final Publication + Dormant Audit": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Record WF-6 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "instanceId": "mis-on-prem"
+  },
+  "tags": []
+}

@@ -1,0 +1,55 @@
+# Standalone MIS File Service Dockerfile (2026-11-20, isolation refactor).
+#
+# Replaces Dockerfile.mis-overlay (kept, untouched, as the prior approach's record), which only
+# overlaid this project's own server.js onto `medreich-file-service:local` -- an Inventory
+# Automation image whose own original Dockerfile was never committed anywhere (see
+# docs/migration/file-service-output-read.md §1 and the Phase A2 investigation).
+#
+# This Dockerfile builds the service from scratch using ONLY source already in this directory
+# (server.js, package.json -- zero npm dependencies, confirmed in package.json). The base image,
+# user, directory layout and build steps below were confirmed (via `docker history` on the live
+# container, read-only) to exactly reproduce the already-running medreich-file-service:local image
+# -- and match, instruction for instruction, Inventory Automation's own ALREADY-COMMITTED
+# `file-service/Dockerfile` for this identical service pattern. No Inventory source file or image
+# is referenced here; only the generic Dockerfile *pattern* was used as a reference.
+#
+# Build (from this directory):
+#   docker build -f Dockerfile.mis -t medreich-file-service:<next-tag> .
+# IMPORTANT: at the time this Dockerfile was written (2026-11-20), the LIVE production container was already
+# running `medreich-file-service:mis-v3` -- check `docker images`/`docker ps` at cutover time and pick a tag
+# that does not collide with whatever is already running; do not assume a specific number from this comment.
+# This build was tested under the distinct tag `isolation-test` only.
+#
+# Runtime configuration required (see BUILD.md in this directory for the full reference):
+#   Env vars : FILES_ROOT (default /data), PORT (default 8443), NODE_ENV,
+#              TLS_CERT, TLS_KEY (PEM file paths, required), API_KEY_FILE (required)
+#   Mounts   : <host files root>      -> /data        (Input/, Output/, Intermediate/ zones)
+#              <host certs dir>       -> /certs (or wherever TLS_CERT/TLS_KEY point), read-only
+#              <host API key file>    -> wherever API_KEY_FILE points, read-only
+FROM node:24.21.0-alpine3.24
+
+# Phase B2 traceability labels (2026-11-20) -- see the matching note in
+# services/mis_workbook_builder/Dockerfile.mis and docs/deployment/IMAGE_VERSIONING.md.
+ARG BUILD_VERSION=unknown
+ARG BUILD_COMMIT=unknown
+ARG BUILD_DATE=unknown
+LABEL org.opencontainers.image.title="medreich-mis-file-service" \
+      org.opencontainers.image.version="${BUILD_VERSION}" \
+      org.opencontainers.image.revision="${BUILD_COMMIT}" \
+      org.opencontainers.image.created="${BUILD_DATE}"
+
+WORKDIR /app
+COPY package.json ./
+# package.json declares zero dependencies (confirmed) -- `npm ci`/`install` would be a no-op network
+# call, so it is skipped; server.js uses only Node core modules (http/https/fs/crypto/etc).
+COPY server.js ./
+
+RUN addgroup -S fileservice && adduser -S fileservice -G fileservice \
+    && mkdir -p /data/Input /data/Output /data/Intermediate \
+    && chown -R fileservice:fileservice /data /app
+
+ENV NODE_ENV=production FILES_ROOT=/data PORT=8443
+USER fileservice
+EXPOSE 8443
+
+CMD ["node", "server.js"]

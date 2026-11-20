@@ -1,0 +1,57 @@
+# STANDALONE MIS Workbook Builder (contract v1). Builds entirely from this folder
+# (services/mis_workbook_builder/) -- no Inventory Automation image, path, or source file is referenced.
+# Build context = this folder:   docker build -f Dockerfile.mis -t medreich-workbook-builder:<next-tag> .
+# IMPORTANT: at the time this Dockerfile was isolated from the shared base (2026-11-20), the LIVE production
+# container was already running `medreich-workbook-builder:mis-v9` -- a tag CLAUDE.md's own cutover history
+# does not yet document (its last recorded cutover was mis-v8). Whatever tag this image is actually cut over
+# to next must be chosen fresh against `docker images`/`docker ps` at cutover time, NOT assumed to be "mis-v9"
+# or any other specific number from this comment -- that would silently overwrite or collide with the
+# already-running production tag. This build was tested under the distinct tag `isolation-test` only.
+# Deployment: a separate MIS container (medreich-mis-workbook-builder) - no SQL credentials (stateless; n8n posts the SQL results), TLS + API-key file as before.
+#
+# Isolation refactor (2026-11-20): every prior build of this image was `FROM medreich-workbook-builder:shared-v1`
+# (Inventory Automation's own base image), which mounted Inventory's own Phase 1/2/3 business routes into this
+# same process via `shared_app.create_app()` -- see mis_app.py's isolation-refactor note. This Dockerfile
+# replaces that base with a self-contained `python:3.12.7-slim-bookworm` image: MIS's own Flask app factory
+# (mis_flask_app.py / mis_phase_registry.py) replaces `shared_app`/`ih_service`/`phase_registry`, and only
+# MIS's own 4 Python dependencies (requirements-mis.txt: openpyxl, xlsxwriter, flask, gunicorn) are installed
+# -- `pymssql` is dropped, since no MIS module in this service talks to SQL directly (n8n posts SQL results
+# in; this service is stateless). No MIS business module's logic changed. The actual production cutover
+# (new image tag, rollback preservation of the currently-running container) is a separate, later step.
+FROM python:3.12.7-slim-bookworm
+
+# Phase B2 traceability labels (2026-11-20): identify exactly which source commit/date produced a
+# given image, so a monthly run's own published workbook can be traced back to the image that
+# built it. Pass at build time: --build-arg BUILD_VERSION=<tag> --build-arg BUILD_COMMIT=<git-sha>
+# (docker-compose.yml's `build.args` wires these to .env values; see docs/deployment/IMAGE_VERSIONING.md).
+ARG BUILD_VERSION=unknown
+ARG BUILD_COMMIT=unknown
+ARG BUILD_DATE=unknown
+LABEL org.opencontainers.image.title="medreich-mis-workbook-builder" \
+      org.opencontainers.image.version="${BUILD_VERSION}" \
+      org.opencontainers.image.revision="${BUILD_COMMIT}" \
+      org.opencontainers.image.created="${BUILD_DATE}"
+
+WORKDIR /app
+COPY requirements-mis.txt ./
+RUN pip install --no-cache-dir -r requirements-mis.txt
+
+# DL-035 (memory): ONE gunicorn worker (heavy builds/intakes are serialised per process by mis_app._HEAVY anyway, so a 2nd worker only doubled the resident set) and a bounded glibc arena count (threaded allocators otherwise keep one arena per thread).
+ENV MALLOC_ARENA_MAX=2 PORT=8443
+
+COPY mis_flask_app.py mis_phase_registry.py \
+     mis_wf0_raw_tb.py mis_wf1_inputs.py mis_wf4_workbook.py mis_wf5_workbook.py \
+     mis_wf6_finalize.py mis_wf6a_final_workbook.py mis_wf6a_mapping.py \
+     mis_wf6a_pl_bs.py mis_wf6a_tb_current_month.py mis_format_profile.py \
+     mis_wf5_bs_pl_format.py wf5_report_config.json \
+     mis_sheet_style.py mis_wf6a_pl_statements.py mis_wf6a_manual_entries.py mis_wf6a_plant_sheets.py mis_wf6a_plant_exp.py pl_inr_row_map.json \
+     mis_app.py ./
+# 2026-11-18 (customer-feedback implementation): customer format profiles generated from the reference workbook
+# (tools/build_format_profile.py), applied at write time by mis_sheet_style.StyledWorkbook.
+COPY format_profiles/ ./format_profiles/
+
+RUN addgroup --system wbbuilder && adduser --system --ingroup wbbuilder wbbuilder
+USER wbbuilder
+EXPOSE 8443
+
+CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:${PORT} --certfile=${TLS_CERT} --keyfile=${TLS_KEY} --workers 1 --threads 2 --timeout 300 --max-requests 20 --max-requests-jitter 3 mis_app:app"]

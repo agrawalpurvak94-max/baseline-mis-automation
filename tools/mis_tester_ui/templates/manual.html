@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Manual Entries {{ period }}{% endblock %}
+{% block body %}
+<div class="card">
+  <h1>Manual Entries &mdash; {{ period }}</h1>
+  <p class="sub">These are the values the engine used for {{ period }}. They come from the Manual Entries tab of the workbook you sent with
+  that month's run. To change them, edit the Manual Entries tab in this month's workbook and run the month again with the updated file.</p>
+  {% for e in errors %}<div class="box bad">{{ e }}</div>{% endfor %}
+  {% if view %}
+    <table>
+      <tr><th>Input</th><th style="width:140px">Value (INR lakh)</th><th>Key</th></tr>
+      {% for r in view %}
+      <tr><td>{{ r.label }}</td><td>{{ '' if r.amount is none else '%.4f'|format(r.amount) }}</td><td class="mono">{{ r.key }}</td></tr>
+      {% endfor %}
+    </table>
+    <p class="hint">Loaded from input set {{ view[0].set_id }} ({{ view[0].source_file }}) by {{ view[0].loaded_by }} at {{ view[0].loaded_utc }}.</p>
+  {% else %}
+    {% if not errors %}<div class="box info">Nothing has been loaded for {{ period }} yet. Upload the Manual Entries workbook with that month's run.</div>{% endif %}
+  {% endif %}
+  {% if sets %}
+    <h2>Upload history for {{ period }}</h2>
+    <p class="sub">Every upload is kept. The newest one is the one used.</p>
+    <table>
+      <tr><th>Set</th><th>File</th><th>Values</th><th>Loaded by</th><th>When (UTC)</th></tr>
+      {% for s in sets %}
+      <tr><td>{{ s.set_id }}</td><td>{{ s.source_file }}</td><td>{{ s.value_count }}</td><td>{{ s.loaded_by }}</td><td>{{ s.loaded_utc }}</td></tr>
+      {% endfor %}
+    </table>
+  {% endif %}
+</div>
+{% endblock %}

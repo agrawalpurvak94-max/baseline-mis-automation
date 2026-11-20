@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Medreich MIS - Check results{% endblock %}
+{% block body %}
+<div class="card">
+  <h1>{{ job.mode_label }} &mdash; {{ job.period }}</h1>
+  <div class="flow">{{ job.sequence }}</div>
+
+  {% if start_error %}
+    <div class="box bad"><strong>The run was not started.</strong> {{ start_error }}</div>
+  {% endif %}
+
+  {% if job.state == 'invalid' %}
+    <div class="box bad"><strong>These files cannot be processed yet.</strong> Nothing was started. Please fix the following and upload again:
+      <ul>{% for e in job.validation.errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+    <a class="btn secondary" href="/?tab={{ job.mode }}">Upload again</a>
+  {% else %}
+    <div class="box ok"><strong>All required checks passed.</strong> Review the details below, then run the MIS.</div>
+    {% if job.validation.warnings %}
+      <div class="box warn"><strong>Please review before running:</strong>
+        <ul>{% for w in job.validation.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>
+    {% endif %}
+  {% endif %}
+
+  {% if job.validation.info %}
+    <div class="box info"><ul>{% for i in job.validation.info %}<li>{{ i }}</li>{% endfor %}</ul></div>
+  {% endif %}
+
+  <h2 style="margin-top:20px">Files received</h2>
+  <table>
+    <tr><th>File</th><th>Name</th><th>Size</th><th>SHA-256</th></tr>
+    {% for f in job.inputs %}
+      <tr><td>{{ f.label }}</td><td>{{ f.original_name }}</td><td>{{ '%.1f' % (f.bytes / 1024) }} KB</td>
+          <td class="mono" title="{{ f.sha256 }}">{{ f.sha256|short }}</td></tr>
+    {% endfor %}
+  </table>
+
+  {% if job.layout %}
+    <h2 style="margin-top:20px">Layout detected</h2>
+    <table>
+      <tr><th>File</th><th>Header row</th><th>Data rows</th><th>What was done</th></tr>
+      {% for name, L in job.layout.items() %}
+        <tr><td>{{ name }}</td>
+            <td>{{ L.header_row or '&ndash;'|safe }}</td>
+            <td>{{ L.data_rows or '' }}</td>
+            <td>{% if L.blocking %}<span class="pill bad">Stopped</span> see the problems above
+                {% else %}{{ L.result }}{% if L.actions %}<ul style="margin:4px 0 0 16px">{% for a in L.actions %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+                {% if L.normalized_sha256 %}<span class="hint">copy SHA-256 <span class="mono">{{ L.normalized_sha256|short }}</span></span>{% endif %}{% endif %}</td></tr>
+      {% endfor %}
+    </table>
+  {% endif %}
+
+  {% if job.validation.checks %}
+    <details {% if job.state == 'invalid' %}open{% endif %}>
+      <summary>Structural checks ({{ job.validation.checks|selectattr('ok')|list|length }} of {{ job.validation.checks|length }} passed)</summary>
+      <table style="margin-top:8px">
+        {% for c in job.validation.checks %}
+          <tr><td>{% if c.ok %}<span class="pill ok">OK</span>{% else %}<span class="pill bad">Failed</span>{% endif %}</td>
+              <td>{{ c.name }}</td><td class="hint">{{ c.detail[:160] }}</td></tr>
+        {% endfor %}
+      </table>
+    </details>
+  {% endif %}
+
+  {% if job.state == 'ready' %}
+    <form action="/run/{{ job.job_id }}" method="post" style="margin-top:22px"
+          onsubmit="var b=this.querySelector('button'); b.disabled=true; b.textContent='Starting...';">
+      {% if job.validation.warnings %}
+        <label style="font-weight:normal"><input type="checkbox" name="ack" value="1" required>
+          I have reviewed the warnings above and want to run the MIS for {{ job.period }}.</label>
+      {% else %}
+        <input type="hidden" name="ack" value="1">
+      {% endif %}
+      {% if job.fx_rate %}<p class="hint">USD rate {{ job.fx_rate }} will be set for this run.</p>{% endif %}
+      {% if active and active != job.job_id %}
+        <div class="box info">Another run is in progress (<a href="/status/{{ active }}">view</a>). You can run this one once it has finished.</div>
+      {% endif %}
+      <button type="submit" {% if active and active != job.job_id %}disabled{% endif %}>Run MIS</button>
+      <a class="btn secondary" href="/?tab={{ job.mode }}" style="margin-left:8px">Cancel</a>
+    </form>
+  {% endif %}
+</div>
+{% endblock %}

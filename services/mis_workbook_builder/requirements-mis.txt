@@ -1,0 +1,4 @@
+openpyxl>=3.1
+xlsxwriter>=3.2
+flask>=3.1
+gunicorn>=23.0

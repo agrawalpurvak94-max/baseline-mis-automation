@@ -1,0 +1,25 @@
+{
+  "_comment": "Excel automation environments that have ACTUALLY been exercised. Anything not listed is UNVALIDATED. Source: test-output/evidence/spike0/spike0_results.md and docs/spike0/SPIKE0_CLOSURE_FINDINGS.md (section 5, item 9). No unattended, service, scheduled-without-logon, remote-session, server, or container operation has been validated.",
+  "validated": [
+    {
+      "id": "SPIKE0-WIN11-RETAIL-16.0.20430-INTERACTIVE",
+      "os_family": "windows",
+      "os_major": "11",
+      "session": "interactive_desktop",
+      "excel_version": "16.0",
+      "excel_build": "20430",
+      "excel_edition": "retail_c2r",
+      "container": false,
+      "evidence": ["test-output/evidence/spike0/spike0_results.md", "jobs/out/j11_V0r_full.result.json", "jobs/out/j30_alerts_ON.result.json"]
+    }
+  ],
+  "claims": {
+    "interactive_desktop_same_build": "VALIDATED (synthetic data, small workbook)",
+    "unattended": "NOT_VALIDATED",
+    "windows_service_or_session0": "NOT_VALIDATED",
+    "scheduled_task_without_logon": "NOT_VALIDATED",
+    "remote_or_virtual_desktop": "NOT_VALIDATED",
+    "server_or_volume_licensed_excel": "NOT_VALIDATED",
+    "linux_or_container": "UNSUPPORTED (desktop Excel is not available there)"
+  }
+}

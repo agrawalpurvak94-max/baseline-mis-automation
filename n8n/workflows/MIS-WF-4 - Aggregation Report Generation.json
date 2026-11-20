@@ -1,0 +1,562 @@
+{
+  "name": "MIS-WF-4 - Aggregation Report Generation",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "63831cd5-b61f-56eb-bb3b-014023bcff3c",
+      "name": "When Executed by WF-6",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -620,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ea9e688c-af4a-54e1-8e7c-c4e2a4aa8c69",
+              "name": "period",
+              "value": "={{ String($json.reporting_period ?? $json.period ?? '2026-07').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "d6cf4ea4-b7e3-5b8f-9591-078913705497",
+              "name": "mode",
+              "value": "={{ String($json.mode ?? 'TEST').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "0085b4b4-01d9-5683-a487-459aad940b8d",
+              "name": "company_code",
+              "value": "={{ String($json.company_code ?? '1000').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "3cf23087-b9f6-506c-a013-a3a20e43ef72",
+              "name": "file_name",
+              "value": "={{ String($json.file_name ?? 'MIS_RAWTB_2026-07.xlsx').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "3ea1de49-1b38-5658-9594-51e3aadb20b2",
+              "name": "source_kind",
+              "value": "={{ String($json.source_kind ?? 'CLIENT_WORKBOOK').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "83798e28-fa38-5f64-b6e3-a01c40a8be42",
+              "name": "raw_tb_source_sheet",
+              "value": "={{ String($json.raw_tb_source_sheet ?? 'RAW TB').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "92402636-eda9-5b75-b533-e4ef3fd180ea",
+              "name": "budget_source_sheet",
+              "value": "={{ String($json.budget_source_sheet ?? 'Budget 26-27').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "963aef99-ae3c-5595-972e-8669b131cb09",
+              "name": "require_budget",
+              "value": "={{ String($json.require_budget ?? '1').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "99d24d63-b2aa-5a46-98ea-7a06f92fa156",
+              "name": "config_version",
+              "value": "={{ String($json.config_version ?? 'V0017').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "ddd74f97-d328-53d1-9973-d7f51a9a20bf",
+              "name": "file_service_base_url",
+              "value": "={{ $env.MIS_FILE_SERVICE_URL || 'https://medreich-mis-file-service:8443' }}",
+              "type": "string"
+            },
+            {
+              "id": "91f1c0af-cb39-5f4c-aa06-9effa4ec6611",
+              "name": "builder_base_url",
+              "value": "={{ $env.MIS_BUILDER_URL || 'https://medreich-mis-workbook-builder:8443' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "92f7ac6e-09b5-5f62-ae51-30b2f100f6cb",
+      "name": "Load WF-4 Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -400,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-4 Config').first().json.file_service_base_url }}/files/input/{{ encodeURIComponent($('Load WF-4 Config').first().json.file_name) }}/metadata",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "3ea140ef-42c6-54be-b956-2e89bbb03fdd",
+      "name": "Get Input Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -180,
+        120
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=DECLARE @rid nvarchar(40); EXEC mis.usp_run_create @company_code = N'{{ String($('Load WF-4 Config').first().json.company_code ?? '').replace(/'/g, \"''\") }}', @mode = '{{ $('Load WF-4 Config').first().json.mode }}', @trigger_type = 'MANUAL', @period_label = N'{{ String($('Load WF-4 Config').first().json.period ?? '').replace(/'/g, \"''\") }}', @run_id_out = @rid OUTPUT, @emit = 0; EXEC mis.usp_wf4_open @run_id = @rid, @reporting_period = N'{{ String($('Load WF-4 Config').first().json.period ?? '').replace(/'/g, \"''\") }}', @raw_tb_source_sheet = N'{{ String($('Load WF-4 Config').first().json.raw_tb_source_sheet ?? '').replace(/'/g, \"''\") }}', @budget_source_sheet = N'{{ String($('Load WF-4 Config').first().json.budget_source_sheet ?? '').replace(/'/g, \"''\") }}', @source_kind = '{{ $('Load WF-4 Config').first().json.source_kind }}', @source_file = N'{{ String($('Load WF-4 Config').first().json.file_name ?? '').replace(/'/g, \"''\") }}', @source_sha256 = N'{{ String(($('Get Input Metadata').first().json.body?.sha256 ?? '') ?? '').replace(/'/g, \"''\") }}', @config_version = N'{{ String($('Load WF-4 Config').first().json.config_version ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "18a2ab0e-7224-58a9-9da5-312a63b0ff2e",
+      "name": "Create Run + Open WF-4",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        40,
+        120
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-4 Config').first().json.file_service_base_url }}/files/input/{{ encodeURIComponent($('Load WF-4 Config').first().json.file_name) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 600000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": false,
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "f093dea5-9780-5a1b-a448-9946c75ca7d9",
+      "name": "Read Input Workbook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        30
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load WF-4 Config').first().json.builder_base_url }}/v1/phases/mis_wf1_inputs/validate?run_id={{ encodeURIComponent($('Create Run + Open WF-4').first().json.run_id) }}&file_name={{ encodeURIComponent($('Load WF-4 Config').first().json.file_name) }}&raw_tb_sheet={{ encodeURIComponent($('Load WF-4 Config').first().json.raw_tb_source_sheet) }}&budget_sheet={{ encodeURIComponent($('Load WF-4 Config').first().json.budget_source_sheet) }}&strict=1&require_budget={{ encodeURIComponent($('Load WF-4 Config').first().json.require_budget) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 600000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": false
+            }
+          }
+        },
+        "contentType": "binaryData",
+        "inputDataFieldName": "data"
+      },
+      "id": "13964464-b48a-5263-8446-186ce1564bc7",
+      "name": "Parse Input (shared builder)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        30
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS Workbook Builder API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_run_begin_step @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-4', @n8n_execution_id = N'{{ String($execution.id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf4_stage_cells @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @cells_json = N'{{ String(JSON.stringify(($('Parse Input (shared builder)').first().json.cells ?? [])) ?? '').replace(/'/g, \"''\") }}', @validation_ok = {{ String($('Parse Input (shared builder)').first().json.validation_ok) === 'true' ? 1 : 0 }}, @require_budget = {{ String($('Load WF-4 Config').first().json.require_budget) === '0' ? 0 : 1 }}; EXEC mis.usp_wf4_build_lines @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf4_build_facts @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf4_ingest_budget @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf4_build_pl_inr @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf4_check_pivot @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf4_reconcile @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_wf4_prepare_workbook_payload @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "f3b5c1f5-7130-568c-b413-34eab94f252b",
+      "name": "Stage + Build + Facts + Budget + PL INR + Reconcile",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        30
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load WF-4 Config').first().json.builder_base_url }}/v1/phases/mis_wf4_reporting/build",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": true
+            }
+          }
+        },
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ (() => {const p = $('Stage + Build + Facts + Budget + PL INR + Reconcile').first().json;const rr = JSON.parse(p.raw_rows || '[]').map(r => ({...r, units: Object.fromEntries((r.units || []).map(u => [u.position_no, u.amount]))}));const br = JSON.parse(p.budget_rows || '[]').map(b => ({row_no: b.row_no, label: b.label, values: (b.values_ || []).map(v => v.amount_inr_lakh)}));const facts = JSON.parse(p.facts || '[]').map(f => ({...f, units: Object.fromEntries((f.units || []).map(u => [u.key, u.value]))}));const unitOrder = JSON.parse(p.unit_order || '[]').map(u => u.code);const lineDefs = JSON.parse(p.pl_inr_line_defs || '[]').map(l => ({...l, components: l.components || [], adjustments: l.adjustments || [], sum_keys: (l.sum_keys || []).map(m => m.member_key)}));const results = JSON.parse(p.pl_inr_results || '[]');const xwalkArr = JSON.parse(p.crosswalk || '[]');const crosswalk = Object.fromEntries(xwalkArr.map(e => [e.key, {budget_rows: (e.budget_rows || []).map(r => r.budget_row), status: e.status}]));const hcArr = JSON.parse(p.poc_hardcodes || '[]');const hardcodes = Object.fromEntries(hcArr.map(h => [h.key, {value: h.value, label: h.label, source: h.source, status: h.status}]));return JSON.stringify({raw_rows: rr, budget_rows: br, facts: facts, unit_order: unitOrder, pl_inr_line_defs: lineDefs, pl_inr_results: results, crosswalk_by_key: crosswalk, poc_hardcodes: hardcodes});})() }}"
+      },
+      "id": "98229c2d-a7db-500c-8057-a6418a3725cb",
+      "name": "Build Output Workbook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        30
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS Workbook Builder API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $('Load WF-4 Config').first().json.file_service_base_url }}/files/intermediate/{{ encodeURIComponent($('Build Output Workbook').first().json.headers['x-output-file-name']) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": true
+            }
+          }
+        },
+        "contentType": "binaryData",
+        "inputDataFieldName": "data"
+      },
+      "id": "ef0d9201-f091-5a91-a875-e91f8ce9487e",
+      "name": "Publish Output",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1140,
+        30
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf4_record_publication @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @output_file_name = N'{{ String($('Build Output Workbook').first().json.headers['x-output-file-name'] ?? '').replace(/'/g, \"''\") }}', @output_sha256 = '{{ $('Build Output Workbook').first().json.headers['x-workbook-sha256'] }}', @output_bytes = {{ Number($('Build Output Workbook').first().json.headers['x-workbook-bytes']) || 0 }}, @verified_match = {{ String($('Build Output Workbook').first().json.headers['x-workbook-sha256']).toLowerCase() === String(($('Publish Output').first().json.body?.sha256 ?? $('Publish Output').first().json.headers['x-workbook-sha256'] ?? '')).toLowerCase() ? 1 : 0 }}; EXEC mis.usp_wf4_finish @run_id = N'{{ String($('Create Run + Open WF-4').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "0ae6ff91-7e85-5f34-9544-6a7427d8576e",
+      "name": "Record Publication + Finish",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        30
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf_record_failure @run_id = N'{{ String((() => { try { return $json.run_id || $('Create Run + Open WF-4').first().json.run_id || ''; } catch (e) { return $json.run_id || ''; } })() ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-4', @failed_node = N'{{ String($prevNode.name ?? '').replace(/'/g, \"''\") }}', @message = N'{{ String((() => { const out = []; const add = (n) => { try { if (!$(n).isExecuted) return; for (const it of $(n).all()) { const e = it.json.error; if (e) out.push(n + ': ' + (typeof e === 'string' ? e : [e.httpCode ? 'HTTP ' + e.httpCode : '', e.message].filter(x => x).join(' | '))); } } catch (x) {} }; ['Get Input Metadata','Create Run + Open WF-4','Read Input Workbook','Parse Input (shared builder)','Stage + Build + Facts + Budget + PL INR + Reconcile','Build Output Workbook','Publish Output','Record Publication + Finish'].forEach(add); return out.length ? out.join(' ;; ') : 'WF-4 failed at ' + ($prevNode.name ?? 'unknown'); })() ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "id": "88aef604-f2d6-5188-883c-d2296da6fd7a",
+      "name": "Record WF-4 Failure",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        260
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS — Dev"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ $json.message ?? 'WF-4 failed' }}"
+      },
+      "id": "31d5a9a4-a62a-55c3-9498-5bae6e38d555",
+      "name": "Stop: WF-4 failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1580,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "When Executed by WF-6": {
+      "main": [
+        [
+          {
+            "node": "Load WF-4 Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load WF-4 Config": {
+      "main": [
+        [
+          {
+            "node": "Get Input Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Input Metadata": {
+      "main": [
+        [
+          {
+            "node": "Create Run + Open WF-4",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-4 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Run + Open WF-4": {
+      "main": [
+        [
+          {
+            "node": "Read Input Workbook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-4 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Input Workbook": {
+      "main": [
+        [
+          {
+            "node": "Parse Input (shared builder)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-4 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Input (shared builder)": {
+      "main": [
+        [
+          {
+            "node": "Stage + Build + Facts + Budget + PL INR + Reconcile",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-4 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stage + Build + Facts + Budget + PL INR + Reconcile": {
+      "main": [
+        [
+          {
+            "node": "Build Output Workbook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-4 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Output Workbook": {
+      "main": [
+        [
+          {
+            "node": "Publish Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-4 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish Output": {
+      "main": [
+        [
+          {
+            "node": "Record Publication + Finish",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-4 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record WF-4 Failure": {
+      "main": [
+        [
+          {
+            "node": "Stop: WF-4 failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Publication + Finish": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Record WF-4 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "instanceId": "mis-on-prem"
+  },
+  "tags": []
+}

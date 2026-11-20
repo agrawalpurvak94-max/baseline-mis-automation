@@ -1,0 +1,126 @@
+"""NOT WIRED INTO A RUN (2026-11-20): the engine no longer takes a Manual Entries upload -- the customer types this month's values
+into the generated workbook's tab, and feeding them back is the later revision phase. `manual_input_file.py` and these tests are kept,
+green and ready for that phase; nothing in the current pipeline calls them.
+
+Offline tests of the upload reader (tools/mis_tester_ui/manual_input_file.py) against the REAL builder output (round trip), plus the
+refusal cases. No database. The round trip writes the Manual Entries tab with the builder's own writer and reads it back by key."""
+from __future__ import annotations
+
+import io
+import os
+import sys
+
+import openpyxl
+import pytest
+import xlsxwriter
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+UI = os.path.join(ROOT, "tools", "mis_tester_ui")
+sys.path.insert(0, os.path.join(ROOT, "services", "mis_workbook_builder"))
+sys.path.insert(0, UI)
+sys.path.insert(0, HERE)
+
+import manual_input_file as mif  # noqa: E402
+import mis_wf6a_manual_entries as me  # noqa: E402
+import mis_wf6a_plant_sheets as plant  # noqa: E402
+from test_mis_manual_entries_builder import APRIL, _rows, _build  # noqa: E402
+
+
+def _builder_workbook(period="2026-04", values=APRIL) -> bytes:
+    plan, _, _, _, _ = _build(_rows(period, values), period=period)
+    buf = io.BytesIO()
+    wb = xlsxwriter.Workbook(buf, {"in_memory": True})
+    me.write(wb, plan)
+    wb.close()
+    return buf.getvalue()
+
+
+def _edit(data: bytes, fn) -> bytes:
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    fn(wb["Manual Entries"])
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def _find_row(ws, key):
+    for r in range(1, ws.max_row + 1):
+        if ws.cell(r, 9).value == key:
+            return r
+    raise AssertionError(key)
+
+
+class TestRoundTripWithTheBuildersOwnTab:
+    def test_a_fresh_engine_tab_reads_back_every_loaded_value(self):
+        res = mif.parse(_builder_workbook(), "2026-04")
+        assert res["ok"], res["errors"]
+        got = {v["key"]: v["amount"] for v in res["values"]}
+        assert {k: round(got[k], 5) for k in APRIL} == {k: round(v, 5) for k, v in APRIL.items()}
+        assert res["period"] == "2026-04" and len(res["sha256"]) == 64
+
+    def test_the_reader_finds_the_columns_by_name_so_a_moved_column_still_reads(self):
+        data = _edit(_builder_workbook(), lambda ws: ws.insert_cols(1))     # a new column A pushes every other column right
+        res = mif.parse(data, "2026-04")
+        assert res["ok"], res["errors"]
+        assert len(res["values"]) == len(mif.parse(_builder_workbook(), "2026-04")["values"])
+
+    def test_optional_blank_is_a_warning_not_an_error(self):
+        res = mif.parse(_builder_workbook(), "2026-04")
+        assert res["ok"] and any("optional" in w for w in res["warnings"])
+
+
+class TestRefusals:
+    def test_another_months_workbook_is_refused(self):
+        res = mif.parse(_builder_workbook("2026-04"), "2026-07")
+        assert not res["ok"] and any("is for 2026-04, but this run is for 2026-07" in e for e in res["errors"])
+
+    def test_a_text_amount_is_refused_with_its_cell(self):
+        def put_text(ws):
+            ws.cell(_find_row(ws, "meiji_sales_lakh"), 3).value = "2,208 lakh"
+        res = mif.parse(_edit(_builder_workbook(), put_text), "2026-04")
+        assert not res["ok"] and any("meiji_sales_lakh" in e and "not a number" in e for e in res["errors"])
+
+    def test_a_required_input_blanked_is_refused(self):
+        def blank(ws):
+            ws.cell(_find_row(ws, "adj_ay27_residual_lakh"), 3).value = None
+        res = mif.parse(_edit(_builder_workbook(), blank), "2026-04")
+        assert not res["ok"] and any("adj_ay27_residual_lakh" in e and "blank" in e for e in res["errors"])
+
+    def test_a_missing_required_input_is_refused(self):
+        def drop(ws):
+            ws.cell(_find_row(ws, "other_income_gl_adj_lakh"), 9).value = "something_else"
+        res = mif.parse(_edit(_builder_workbook(), drop), "2026-04")
+        assert not res["ok"]
+
+    def test_an_unknown_key_is_refused(self):
+        def typo(ws):
+            ws.cell(_find_row(ws, "meiji_sales_lakh"), 9).value = "meiji_sales_lakhh"
+        res = mif.parse(_edit(_builder_workbook(), typo), "2026-04")
+        assert not res["ok"] and any("unknown input key" in e for e in res["errors"])
+
+    def test_a_duplicate_key_is_refused(self):
+        def dup(ws):
+            ws.cell(_find_row(ws, "meiji_sales_lakh") + 1, 9).value = "meiji_sales_lakh"
+        res = mif.parse(_edit(_builder_workbook(), dup), "2026-04")
+        assert not res["ok"] and any("more than once" in e for e in res["errors"])
+
+    def test_a_workbook_without_the_tab_is_refused(self):
+        buf = io.BytesIO()
+        wb = xlsxwriter.Workbook(buf, {"in_memory": True})
+        wb.add_worksheet("RAW TB")
+        wb.close()
+        res = mif.parse(buf.getvalue(), "2026-04")
+        assert not res["ok"] and any("no 'Manual Entries' tab" in e for e in res["errors"])
+
+    def test_a_file_that_is_not_excel_is_refused_cleanly(self):
+        res = mif.parse(b"not an xlsx", "2026-04")
+        assert not res["ok"] and any("could not be opened" in e for e in res["errors"])
+
+
+class TestTheTwoRequiredListsAgree:
+    def test_upload_reader_and_builder_name_the_same_required_inputs(self):
+        assert mif.REQUIRED_KEYS == set(me.LABELS)
+
+    def test_optional_prefixes_match_the_sql_loader(self):
+        assert mif.OPTIONAL_PREFIXES == ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:")

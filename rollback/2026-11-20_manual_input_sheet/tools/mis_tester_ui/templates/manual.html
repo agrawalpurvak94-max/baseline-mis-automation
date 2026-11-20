@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Manual Entries {{ period }}{% endblock %}
+{% block body %}
+<div class="card">
+  <h1>Manual Entries &mdash; {{ period }}</h1>
+  <p class="sub">Finance-controlled values for this reporting period. They are saved in the database, so they are still here after the
+  application is closed and restarted, and they flow into the workbook generated for <strong>{{ period }}</strong>.
+  Other periods are never changed by what you do here.</p>
+  <form method="get" action="/manual" class="row" style="align-items:end">
+    <div><label>Reporting period (YYYY-MM)</label><input type="text" name="period" value="{{ period }}" pattern="\d{4}-(0[1-9]|1[0-2])"></div>
+    <div><button class="btn secondary" type="submit">Open period</button>
+      <a class="btn secondary" href="/manual/{{ period }}/carry">Carry forward from another month&hellip;</a></div>
+  </form>
+  {% if msg %}<div class="box ok">{{ msg }}</div>{% endif %}
+  {% for e in errors %}<div class="box bad">{{ e }}</div>{% endfor %}
+  <div class="box info">Status: <strong>Default &ndash; not saved</strong> = the configured default is used until you save a value.
+  <strong>Draft</strong> = saved, still editable. <strong>Approved</strong> = locked; changing it needs the tick-box and a reason below, and it returns to Draft.
+  The application has no login: changes are recorded against the Windows user running it ({{ who }}).</div>
+  <form method="post" action="/manual/{{ period }}/save">
+    <table>
+      <tr><th>Input</th><th style="width:150px">Value ({{ rows[0].unit if rows else '' }})</th><th>Status</th><th></th></tr>
+      {% set ns = namespace(g='') %}
+      {% for r in rows %}
+        {% if r.group != ns.g %}{% set ns.g = r.group %}<tr><td colspan="4" style="background:#eef1f4;font-weight:600">{{ r.group }}</td></tr>{% endif %}
+        <tr>
+          <td>{{ r.label }}<div class="hint">{{ r.purpose[:160] }}</div></td>
+          <td><input type="text" name="v_{{ r.idx }}" value="{{ '' if r.value is none else r.value }}" style="background:#ffff99"></td>
+          <td><span class="pill {{ 'ok' if r.status.startswith('Approved') else ('warn' if r.status.startswith('Draft') else 'muted') }}">{{ r.status }}</span></td>
+          <td>{% if r.saved %}<a href="/manual/{{ period }}/history/{{ r.skey|urlencode }}">history</a>{% endif %}</td>
+        </tr>
+      {% endfor %}
+    </table>
+    <label>Note / source (optional, recorded with each change)</label><input type="text" name="note" maxlength="400">
+    <label><input type="checkbox" name="include_defaults" value="1"> Also save the default values shown (to record them as this period's values)</label>
+    <label><input type="checkbox" name="supersede" value="1"> I am changing an <strong>Approved</strong> value</label>
+    <label>Reason (required when changing an Approved value)</label><input type="text" name="reason" maxlength="400">
+    <p style="margin-top:16px"><button type="submit">Save</button></p>
+  </form>
+  <form method="post" action="/manual/{{ period }}/approve" onsubmit="return confirm('Approve every Draft value of {{ period }}? Approved values are locked.');">
+    <button class="btn secondary" type="submit">Approve all Draft values of {{ period }}</button>
+  </form>
+</div>
+{% endblock %}

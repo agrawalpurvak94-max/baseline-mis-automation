@@ -1,0 +1,2149 @@
+{
+  "name": "MIS-WF-0.1 - SAP Input Processing",
+  "nodes": [
+    {
+      "id": "1356bd58-98b1-5c1b-8775-7a47966f8514",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {},
+      "notes": "Called by MIS-WF-0.2 (or a future orchestrator) with {period: 'YYYY-MM', mode, data_classification}."
+    },
+    {
+      "id": "79b69f14-fda4-56cf-b711-0f020cadbcf0",
+      "name": "Manual Trigger (non-production)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "bf41a60b-ecab-54a0-8de3-56ba7c33d81a",
+      "name": "Manual Run Request",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6a6c5433-c691-5a04-91b9-c462431b2c02",
+              "name": "period",
+              "value": "2026-08",
+              "type": "string"
+            },
+            {
+              "id": "a10d7497-6831-5812-a714-06813ab13654",
+              "name": "mode",
+              "value": "TEST",
+              "type": "string"
+            },
+            {
+              "id": "4d819bc7-4fd3-57ee-8eb2-7bc9f2f8f887",
+              "name": "data_classification",
+              "value": "REAL_DEV",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "notes": "Non-production manual run: the declared reporting period YYYY-MM and how the data is classified. The files are found by name: MIS_FBL3N_<period>.xlsx, MIS_KE5Z_<period>.xlsx, MIS_RAWTB_<period>.xlsx in the MIS File Service Input folder."
+    },
+    {
+      "id": "89406bf0-5e79-5e4e-a257-86d0d65b6380",
+      "name": "Load WF-0.1 Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b5c0d136-a250-5304-80e8-008f374cdc60",
+              "name": "period",
+              "value": "={{ String($json.period ?? '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "87e7940d-306c-5aff-86cf-2d7b810a4333",
+              "name": "mode",
+              "value": "={{ String($json.mode ?? '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "1d41a01a-30ae-5a53-866a-834a84995d7a",
+              "name": "data_classification",
+              "value": "={{ String($json.data_classification ?? '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "ab62a0f3-ecbc-567b-82e3-baf0b5de83f6",
+              "name": "file_service_base_url",
+              "value": "={{ $env.MIS_FILE_SERVICE_URL || 'https://medreich-mis-file-service:8443' }}",
+              "type": "string"
+            },
+            {
+              "id": "818940cd-8850-527e-bec8-b7443bec376b",
+              "name": "builder_base_url",
+              "value": "={{ $env.MIS_BUILDER_URL || 'https://medreich-mis-workbook-builder:8443' }}",
+              "type": "string"
+            },
+            {
+              "id": "a71273dc-ed9c-5048-9e2a-8d66922f17c6",
+              "name": "fbl3n_file",
+              "value": "=MIS_FBL3N_{{ String($json.period ?? '').trim() }}.xlsx",
+              "type": "string"
+            },
+            {
+              "id": "607ed8b2-4fb5-57f9-af82-48c8f99dda93",
+              "name": "ke5z_file",
+              "value": "=MIS_KE5Z_{{ String($json.period ?? '').trim() }}.xlsx",
+              "type": "string"
+            },
+            {
+              "id": "000131e5-8ae2-558b-ab1b-d35ca6edd6a6",
+              "name": "rawtb_file",
+              "value": "=MIS_RAWTB_{{ String($json.period ?? '').trim() }}.xlsx",
+              "type": "string"
+            },
+            {
+              "id": "a40cd237-368d-5f52-a0b0-097420e926ae",
+              "name": "batch_size",
+              "value": 1000,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "notes": "Run configuration (no secrets): MIS service endpoints on the mis-net network and the per-period input file names (production input contract)."
+    },
+    {
+      "id": "6fbd608b-95c1-56ce-8f1c-48bec58d9f7b",
+      "name": "Validate WF-0.1 Input",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "5cb3b69f-4665-5ce0-9a07-0e6a9c06bf5f",
+              "leftValue": "={{ $('Load WF-0.1 Config').first().json.period }}",
+              "rightValue": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            },
+            {
+              "id": "be77e3ee-8b29-51ea-bca1-f2bfcbd89acd",
+              "leftValue": "={{ $('Load WF-0.1 Config').first().json.mode }}",
+              "rightValue": "^(TEST|PARALLEL_VALIDATION|PRODUCTION)$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            },
+            {
+              "id": "2b41f889-525b-5c70-b1b9-4f49497b3fec",
+              "leftValue": "={{ $('Load WF-0.1 Config').first().json.data_classification }}",
+              "rightValue": "^(SYNTHETIC|REAL_DEV)$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "The declared reporting period must be YYYY-MM (month 01-12); mode and data_classification are mandatory. SQL re-validates all of it."
+    },
+    {
+      "id": "f68d9370-d401-58ab-afe0-1c780f13f921",
+      "name": "Stop: invalid run request",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        880,
+        260
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'Invalid WF-0.1 run request: period must be YYYY-MM, mode TEST|PARALLEL_VALIDATION|PRODUCTION, data_classification SYNTHETIC|REAL_DEV. Received: ' + JSON.stringify($('Load WF-0.1 Config').first().json) }}"
+      }
+    },
+    {
+      "id": "4433668b-f3f2-54ce-bf3e-5da917d2eb7b",
+      "name": "Get FBL3N Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-0.1 Config').first().json.file_service_base_url }}/files/input/{{ $('Load WF-0.1 Config').first().json.fbl3n_file }}/metadata",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "notes": "Name, size and sha-256 of MIS_FBL3N_<period>.xlsx (404 = missing)."
+    },
+    {
+      "id": "cb63f26d-0e86-5f56-a228-31ef2870fddd",
+      "name": "Get KE5Z Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-0.1 Config').first().json.file_service_base_url }}/files/input/{{ $('Load WF-0.1 Config').first().json.ke5z_file }}/metadata",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "notes": "Name, size and sha-256 of MIS_KE5Z_<period>.xlsx (404 = missing)."
+    },
+    {
+      "id": "fa519a2d-5ca1-5c8b-8130-924d67b7aaaa",
+      "name": "Get RAW TB Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-0.1 Config').first().json.file_service_base_url }}/files/input/{{ $('Load WF-0.1 Config').first().json.rawtb_file }}/metadata",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "notes": "Name, size and sha-256 of MIS_RAWTB_<period>.xlsx (404 = missing). The run is one submission of all three files."
+    },
+    {
+      "id": "d70c7cc4-8d4f-5cce-9205-5d573306f18e",
+      "name": "All Input Files Present?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "4b6a230e-5500-5e8e-8745-be68f05f2d61",
+              "leftValue": "={{ $('Get FBL3N Metadata').first().json.statusCode }}",
+              "rightValue": 200,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "3a858b3b-3cd0-52f7-a269-35d83057f38f",
+              "leftValue": "={{ $('Get KE5Z Metadata').first().json.statusCode }}",
+              "rightValue": 200,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "f62303e9-0d75-5afd-b8a9-12d31c8ea19a",
+              "leftValue": "={{ $('Get RAW TB Metadata').first().json.statusCode }}",
+              "rightValue": 200,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "All three files of the declared period must exist. A missing file opens NO run and stages nothing."
+    },
+    {
+      "id": "ce9a8736-d8f2-5d82-a8f3-814728d144f1",
+      "name": "Result: WF-0.1 FAIL (input missing)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1760,
+        300
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "29fcbffe-b1bb-5f87-ad21-faf7bd95d1f1",
+              "name": "workflow",
+              "value": "WF-0.1",
+              "type": "string"
+            },
+            {
+              "id": "c8da452d-d0e6-5b27-9956-0eebf833665b",
+              "name": "action",
+              "value": "INPUT_MISSING",
+              "type": "string"
+            },
+            {
+              "id": "96098c2f-752f-5064-bbed-607037fb0ed7",
+              "name": "status",
+              "value": "FAIL",
+              "type": "string"
+            },
+            {
+              "id": "3d8bfc9c-faf5-58f8-992b-896b8c78d003",
+              "name": "proceed",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "11552d1e-e625-5adf-a730-5a28a0568767",
+              "name": "period",
+              "value": "={{ $('Load WF-0.1 Config').first().json.period }}",
+              "type": "string"
+            },
+            {
+              "id": "6f3343a9-aacb-5c43-90ea-3d6574164f9f",
+              "name": "message",
+              "value": "={{ 'Input file(s) missing from the MIS File Service Input folder for period ' + $('Load WF-0.1 Config').first().json.period + ': ' + [[$('Load WF-0.1 Config').first().json.fbl3n_file, $('Get FBL3N Metadata').first().json.statusCode], [$('Load WF-0.1 Config').first().json.ke5z_file, $('Get KE5Z Metadata').first().json.statusCode], [$('Load WF-0.1 Config').first().json.rawtb_file, $('Get RAW TB Metadata').first().json.statusCode]].filter(x => x[1] !== 200).map(x => x[0] + ' (HTTP ' + x[1] + ')').join(', ') + '. No run was opened and nothing was staged.' }}",
+              "type": "string"
+            },
+            {
+              "id": "b12f3d10-befd-5e76-8ef2-f2ddd3e57224",
+              "name": "n8n_execution_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8caeb4da-faa3-53f9-b20e-cfd638449a39",
+      "name": "Open Run for Period",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_run_open_for_period @period_code = '{{ String($('Load WF-0.1 Config').first().json.period ?? '').replace(/'/g, \"''\") }}', @mode = '{{ String($('Load WF-0.1 Config').first().json.mode ?? '').replace(/'/g, \"''\") }}', @data_classification = '{{ String($('Load WF-0.1 Config').first().json.data_classification ?? '').replace(/'/g, \"''\") }}', @fbl3n_file = N'{{ String($('Load WF-0.1 Config').first().json.fbl3n_file ?? '').replace(/'/g, \"''\") }}', @fbl3n_sha256 = '{{ String($('Get FBL3N Metadata').first().json.body.sha256 ?? '').replace(/'/g, \"''\") }}', @ke5z_file = N'{{ String($('Load WF-0.1 Config').first().json.ke5z_file ?? '').replace(/'/g, \"''\") }}', @ke5z_sha256 = '{{ String($('Get KE5Z Metadata').first().json.body.sha256 ?? '').replace(/'/g, \"''\") }}', @rawtb_file = N'{{ String($('Load WF-0.1 Config').first().json.rawtb_file ?? '').replace(/'/g, \"''\") }}', @rawtb_sha256 = '{{ String($('Get RAW TB Metadata').first().json.body.sha256 ?? '').replace(/'/g, \"''\") }}', @trigger_type = 'N8N_MIS_WF0', @n8n_execution_id = N'{{ $execution.id }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Opens (or, for the SAME files of the same period/mode/classification, REUSES) the run. SQL validates the period, the file names against the declared period and the hashes."
+    },
+    {
+      "id": "2796f0db-62ba-533b-af55-0fa6472f2404",
+      "name": "Plan WF-0.1",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf_step_plan @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-0.1'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "RUN, or ALREADY_COMPLETED for a duplicate submission (the recorded result is returned; nothing is reprocessed)."
+    },
+    {
+      "id": "34e68524-d291-5663-bb03-f4e24af30315",
+      "name": "WF-0.1 Needs Processing?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "b76d764c-521c-561d-852f-e07dfddba6d8",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "RUN",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "false = duplicate submission of a completed run"
+    },
+    {
+      "id": "4259274f-3568-50ae-8fdd-81c5d05e774e",
+      "name": "Record WF-0.1 Failure",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        5500,
+        500
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf_record_failure @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-0.1', @failed_node = N'{{ String($prevNode.name ?? '').replace(/'/g, \"''\") }}', @message = N'{{ String(($json.error ? (typeof $json.error === 'string' ? $json.error : ([$json.error.httpCode ? 'HTTP ' + $json.error.httpCode : '', $json.error.message, typeof $json.error.description === 'string' ? $json.error.description : JSON.stringify($json.error.description ?? '')].filter(x => x).join(' | '))) : ($json.message || ('check failed: ' + JSON.stringify($json).slice(0, 400)))) ?? '').replace(/'/g, \"''\") }}', @n8n_execution_id = N'{{ $execution.id }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Failure handler: closes a RUNNING step as a technical FAIL (run -> FAILED_TECHNICAL) or records an input failure event; then the workflow STOPS with an error. Never a success.",
+      "executeOnce": true
+    },
+    {
+      "id": "1a98caa4-52b8-571d-937f-2344510351a9",
+      "name": "Stop: WF-0.1 failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        5720,
+        500
+      ],
+      "parameters": {
+        "errorMessage": "={{ $json.message }}"
+      }
+    },
+    {
+      "id": "34f98eb6-2d59-59ea-810e-b0c91fd61f63",
+      "name": "Read FBL3N",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-0.1 Config').first().json.file_service_base_url }}/files/input/{{ $('Load WF-0.1 Config').first().json.fbl3n_file }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": false,
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "notes": "Downloads the FBL3N input file from the MIS File Service Input folder (read only).",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "926681d2-5c19-556c-a861-b6f250e0350c",
+      "name": "Intake FBL3N",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load WF-0.1 Config').first().json.builder_base_url }}/v1/phases/mis_wf0_raw_tb/intake/fbl3n?file_name={{ $('Load WF-0.1 Config').first().json.fbl3n_file }}&batch_size={{ $('Load WF-0.1 Config').first().json.batch_size }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": false
+            }
+          }
+        },
+        "contentType": "binaryData",
+        "inputDataFieldName": "data"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS Workbook Builder API Key"
+        }
+      },
+      "notes": "Workbook Builder intake (phase mis_wf0_raw_tb): exactly one worksheet, the key header of a FBL3N file, the file name for the declared period; returns sha256, row count and the staging batches.",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "8f59cda8-dcd9-54d0-9421-ffb43908e52e",
+      "name": "Verify FBL3N Identity",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "8071ef0a-7d9a-548d-b3ad-bfc65cf9df50",
+              "leftValue": "={{ $json.sha256 }}",
+              "rightValue": "={{ $('Get FBL3N Metadata').first().json.body.sha256 }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "d6a136db-5fcf-5098-8ad7-0156d3f94a23",
+              "leftValue": "={{ $json.rows_in_file }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            },
+            {
+              "id": "1e37adee-72fb-515e-a1d7-a27eac4f6d7d",
+              "leftValue": "={{ $json.batch_count }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "The file the builder read is byte-identical (sha-256) to the file the run was opened with, and it is not empty."
+    },
+    {
+      "id": "20a0b130-cd68-5f67-b12e-7ac61a98d7e3",
+      "name": "Register FBL3N",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3080,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_run_register_file @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @logical_name = 'FBL3N', @file_name = N'{{ String($('Load WF-0.1 Config').first().json.fbl3n_file ?? '').replace(/'/g, \"''\") }}', @sha256 = '{{ String($json.sha256 ?? '').replace(/'/g, \"''\") }}', @bytes = {{ Number($json.bytes) }}, @rows_in_file = {{ Number($json.rows_in_file) }}, @storage_zone = 'MIS_FILE_SERVICE_INPUT'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Registers the input file on the run (idempotent for the same name + sha-256; a different file for the same run is refused).",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "fdb73bea-15f9-543b-86c5-21c9b644fa84",
+      "name": "FBL3N Batches",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3300,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "692b53ac-d18f-55b5-a308-200fe5ef7081",
+              "name": "batches",
+              "value": "={{ $('Intake FBL3N').first().json.batches }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6f8d9263-0f83-5927-828d-079dce58bdd0",
+      "name": "Split FBL3N Batches",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        3520,
+        0
+      ],
+      "parameters": {
+        "fieldToSplitOut": "batches",
+        "options": {}
+      }
+    },
+    {
+      "id": "23bcc41e-5edb-57af-ae5f-e0c4c7b639f8",
+      "name": "Stage FBL3N Rows",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3740,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_stage_rows_batch @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @source_code = 'FBL3N', @batch_no = {{ Number($json.batch_no) }}, @rows_json = N'{{ String($json.rows_json ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "One call per batch. Idempotent: identical rows already staged are skipped; a different row for the same run/row is refused (inputs immutable).",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "ca206e6c-07bc-5adf-bcad-9021b2f32a6b",
+      "name": "Verify FBL3N Staged",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "4bfecc33-a1b2-549b-96a7-e47a6a8f8049",
+              "leftValue": "={{ Math.max(...$('Stage FBL3N Rows').all().map(i => Number(i.json.staged_total))) }}",
+              "rightValue": "={{ Number($('Intake FBL3N').first().json.rows_in_file) }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "54d19977-af56-583e-bb9e-3bef2024a2eb",
+              "leftValue": "={{ $('Stage FBL3N Rows').all().length }}",
+              "rightValue": "={{ Number($('Intake FBL3N').first().json.batch_count) }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "Every batch was staged and the run holds exactly the file's rows.",
+      "executeOnce": true
+    },
+    {
+      "id": "b8781aba-8ef2-5793-8440-0daf74583b78",
+      "name": "Read KE5Z",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        250
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-0.1 Config').first().json.file_service_base_url }}/files/input/{{ $('Load WF-0.1 Config').first().json.ke5z_file }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": false,
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "notes": "Downloads the KE5Z input file from the MIS File Service Input folder (read only).",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "f0c67847-d555-514b-b8b3-49a406216659",
+      "name": "Intake KE5Z",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        250
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load WF-0.1 Config').first().json.builder_base_url }}/v1/phases/mis_wf0_raw_tb/intake/ke5z?file_name={{ $('Load WF-0.1 Config').first().json.ke5z_file }}&batch_size={{ $('Load WF-0.1 Config').first().json.batch_size }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": false
+            }
+          }
+        },
+        "contentType": "binaryData",
+        "inputDataFieldName": "data"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS Workbook Builder API Key"
+        }
+      },
+      "notes": "Workbook Builder intake (phase mis_wf0_raw_tb): exactly one worksheet, the key header of a KE5Z file, the file name for the declared period; returns sha256, row count and the staging batches.",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "68c4194c-4b70-53e4-b911-c105dce3bb40",
+      "name": "Verify KE5Z Identity",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        250
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "aeb42e0b-91bf-56d7-87f4-c29c48573b06",
+              "leftValue": "={{ $json.sha256 }}",
+              "rightValue": "={{ $('Get KE5Z Metadata').first().json.body.sha256 }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "c3a2fbe4-587c-544d-963e-4b71d218ae76",
+              "leftValue": "={{ $json.rows_in_file }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            },
+            {
+              "id": "62ec179d-26c5-5df1-a2a2-e1a7e963fbdf",
+              "leftValue": "={{ $json.batch_count }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "The file the builder read is byte-identical (sha-256) to the file the run was opened with, and it is not empty."
+    },
+    {
+      "id": "c7ca6338-b6ed-575a-a1b3-6cc7da600f89",
+      "name": "Register KE5Z",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3080,
+        250
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_run_register_file @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @logical_name = 'KE5Z', @file_name = N'{{ String($('Load WF-0.1 Config').first().json.ke5z_file ?? '').replace(/'/g, \"''\") }}', @sha256 = '{{ String($json.sha256 ?? '').replace(/'/g, \"''\") }}', @bytes = {{ Number($json.bytes) }}, @rows_in_file = {{ Number($json.rows_in_file) }}, @storage_zone = 'MIS_FILE_SERVICE_INPUT'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Registers the input file on the run (idempotent for the same name + sha-256; a different file for the same run is refused).",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "438b0802-625a-5b80-a1b3-847b126aface",
+      "name": "KE5Z Batches",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3300,
+        250
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b1f45f8c-9972-5a2f-9da1-61baa509213f",
+              "name": "batches",
+              "value": "={{ $('Intake KE5Z').first().json.batches }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "dfc15b69-57de-591c-a273-ddd77280d277",
+      "name": "Split KE5Z Batches",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        3520,
+        250
+      ],
+      "parameters": {
+        "fieldToSplitOut": "batches",
+        "options": {}
+      }
+    },
+    {
+      "id": "13244b74-e657-5980-a491-1a5f937c1511",
+      "name": "Stage KE5Z Rows",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3740,
+        250
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_stage_rows_batch @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @source_code = 'KE5Z', @batch_no = {{ Number($json.batch_no) }}, @rows_json = N'{{ String($json.rows_json ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "One call per batch. Idempotent: identical rows already staged are skipped; a different row for the same run/row is refused (inputs immutable).",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "ff868e1d-b2b1-583f-99e6-0e23d64b4f4a",
+      "name": "Verify KE5Z Staged",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        250
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "74147686-02a2-51ef-84e3-e3d264b16ed0",
+              "leftValue": "={{ Math.max(...$('Stage KE5Z Rows').all().map(i => Number(i.json.staged_total))) }}",
+              "rightValue": "={{ Number($('Intake KE5Z').first().json.rows_in_file) }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "0907ff95-a6bd-5dbb-b391-68d3d083a397",
+              "leftValue": "={{ $('Stage KE5Z Rows').all().length }}",
+              "rightValue": "={{ Number($('Intake KE5Z').first().json.batch_count) }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "Every batch was staged and the run holds exactly the file's rows.",
+      "executeOnce": true
+    },
+    {
+      "id": "d2ee6352-1597-5cd8-8b80-95d6a4a663a2",
+      "name": "Begin WF-0.1",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        500
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_run_begin_step @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-0.1', @n8n_execution_id = N'{{ $execution.id }}'; SELECT N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}' AS run_id, 'RUNNING' AS status",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Marks WF-0.1 RUNNING for this run (lineage: this n8n execution id).",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "9082a22d-c122-565d-8aca-6df9c031f4d9",
+      "name": "Clean + Validate FBL3N",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        500
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_load_fbl3n @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Original node 'Clean + Validate FBL3N': header location, row cleanup, GL/profit-centre/amount/date parsing, findings.",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a27e7812-3dd2-57d6-bbda-eba6f76e99a0",
+      "name": "Clean + Validate KE5Z",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2860,
+        500
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_load_ke5z @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Original node 'Clean + Validate KE5Z': header location, row cleanup, company code, posting period, findings.",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b5d1e0fc-905f-53f0-ac1b-7b16e8b9c0a7",
+      "name": "Validate Rows + Run Context",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3080,
+        500
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_validate @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Run-context checks: reporting window (FY start .. period end; KE5Z periods 1..n), approved profit centres, duplicates.",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "0eb61879-ae32-5062-a31f-ed2916f2dd3a",
+      "name": "Aggregate + Build Clean Source",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3300,
+        500
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_aggregate @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Original node 'Aggregate + Build Clean Source': per (GL, profit centre, source) totals.",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "16e17bb7-ea3d-5942-94d2-770e8d8cb200",
+      "name": "Select Source (D-095)",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3520,
+        500
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_select_source @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "D-095 source selection: KE5Z-owned GLs from KE5Z, all others from FBL3N; source-location exceptions flagged.",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "fabbdc58-a710-562f-95c6-ac301baec386",
+      "name": "WF-0.1 Result (SQL)",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3740,
+        500
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_finish @run_id = N'{{ String($('Open Run for Period').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Closes WF-0.1: status PASS/FAIL, proceed, counts, message (business FAILs are returned, never thrown).",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "e8382e9d-ea8d-587f-874c-e9a10e0e0d86",
+      "name": "Gate: WF-0.1 released?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3980,
+        500
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "0eae99ee-4692-5449-86e3-e6aad26f5e2c",
+              "leftValue": "={{ $json.proceed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "proceed = WF-0.1 PASS with no blocking finding"
+    },
+    {
+      "id": "2bd8d08e-b091-57fe-ac3e-7b902e68dcd9",
+      "name": "Result: WF-0.1 PASS",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4200,
+        400
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "64d0bb82-7317-5d60-a492-be72a0623fa6",
+              "name": "workflow",
+              "value": "WF-0.1",
+              "type": "string"
+            },
+            {
+              "id": "b0c91da4-104b-5aad-a0a1-d60d50338cb6",
+              "name": "action",
+              "value": "PROCESSED",
+              "type": "string"
+            },
+            {
+              "id": "60315f13-25c2-5fe5-b371-2613cd331c37",
+              "name": "status",
+              "value": "={{ $json.status }}",
+              "type": "string"
+            },
+            {
+              "id": "e9781c19-ff96-5a9e-9797-1f4ed15b0d85",
+              "name": "proceed",
+              "value": "={{ $json.proceed }}",
+              "type": "boolean"
+            },
+            {
+              "id": "3640c4bf-3ffb-5faf-8631-f6aaf7e8bed7",
+              "name": "blocking_count",
+              "value": "={{ $json.blocking_count }}",
+              "type": "number"
+            },
+            {
+              "id": "eb8e1a19-9ab6-5bf0-bb6b-56b811999791",
+              "name": "info_count",
+              "value": "={{ $json.info_count }}",
+              "type": "number"
+            },
+            {
+              "id": "56abcbe9-391f-56d5-88e6-f5cada6c8cb7",
+              "name": "rows_in",
+              "value": "={{ $json.rows_in }}",
+              "type": "number"
+            },
+            {
+              "id": "77cca252-a839-5791-b250-054e18d4beab",
+              "name": "rows_out",
+              "value": "={{ $json.rows_out }}",
+              "type": "number"
+            },
+            {
+              "id": "507ae57a-a3de-5089-b29f-4f13d5f3ca85",
+              "name": "message",
+              "value": "={{ $json.message }}",
+              "type": "string"
+            },
+            {
+              "id": "77710c18-de6e-59f3-a31d-8c4be8a2f08e",
+              "name": "run_id",
+              "value": "={{ $('Open Run for Period').first().json.run_id }}",
+              "type": "string"
+            },
+            {
+              "id": "360ca7d6-d4e1-5190-80d9-c83b2631b708",
+              "name": "period",
+              "value": "={{ $('Load WF-0.1 Config').first().json.period }}",
+              "type": "string"
+            },
+            {
+              "id": "2c6a92a1-de30-5524-a395-ac9ad4240089",
+              "name": "data_classification",
+              "value": "={{ $('Open Run for Period').first().json.data_classification }}",
+              "type": "string"
+            },
+            {
+              "id": "fbf06c70-4893-573e-973b-3d2bddd746ee",
+              "name": "reused_run",
+              "value": "={{ $('Open Run for Period').first().json.reused }}",
+              "type": "boolean"
+            },
+            {
+              "id": "ecd51b12-1b85-5aff-8824-b6313347976d",
+              "name": "rawtb_file",
+              "value": "={{ $('Load WF-0.1 Config').first().json.rawtb_file }}",
+              "type": "string"
+            },
+            {
+              "id": "7507c609-49c4-5d53-86e2-f911cf2613c1",
+              "name": "rawtb_sha256",
+              "value": "={{ $('Get RAW TB Metadata').first().json.body.sha256 }}",
+              "type": "string"
+            },
+            {
+              "id": "4366548d-31ab-5740-a58d-600cb7d5ace8",
+              "name": "n8n_execution_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0b42f5ab-82fa-5e53-83aa-a5d142518f8f",
+      "name": "Result: WF-0.1 FAIL",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4200,
+        600
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c88b30e6-264c-5022-8a19-1ca8ab7c1ff9",
+              "name": "workflow",
+              "value": "WF-0.1",
+              "type": "string"
+            },
+            {
+              "id": "8a939795-7dd2-52dd-b912-7fa936ecc271",
+              "name": "action",
+              "value": "PROCESSED",
+              "type": "string"
+            },
+            {
+              "id": "bf41500f-62cd-5e3e-95ba-20f6e739821e",
+              "name": "status",
+              "value": "={{ $json.status }}",
+              "type": "string"
+            },
+            {
+              "id": "0bfafe2f-8a70-5908-9c47-20ff7b6224ac",
+              "name": "proceed",
+              "value": "={{ $json.proceed }}",
+              "type": "boolean"
+            },
+            {
+              "id": "13d509c9-f907-5523-8f8a-1a1c81447496",
+              "name": "blocking_count",
+              "value": "={{ $json.blocking_count }}",
+              "type": "number"
+            },
+            {
+              "id": "384b57b7-ce33-5708-9de6-408a32c56dd3",
+              "name": "info_count",
+              "value": "={{ $json.info_count }}",
+              "type": "number"
+            },
+            {
+              "id": "35e11577-d54c-5507-8094-e9948c9a586d",
+              "name": "rows_in",
+              "value": "={{ $json.rows_in }}",
+              "type": "number"
+            },
+            {
+              "id": "acc607ca-5b57-596f-beae-f905596445d8",
+              "name": "rows_out",
+              "value": "={{ $json.rows_out }}",
+              "type": "number"
+            },
+            {
+              "id": "fd3f773e-bab6-5f18-b740-64870345ffbb",
+              "name": "message",
+              "value": "={{ $json.message }}",
+              "type": "string"
+            },
+            {
+              "id": "a65d8a17-f34e-5d9d-b1aa-04492f9b147e",
+              "name": "run_id",
+              "value": "={{ $('Open Run for Period').first().json.run_id }}",
+              "type": "string"
+            },
+            {
+              "id": "715c0671-a961-5442-9c5c-19ec86fd2b13",
+              "name": "period",
+              "value": "={{ $('Load WF-0.1 Config').first().json.period }}",
+              "type": "string"
+            },
+            {
+              "id": "d3c27b49-2b50-5a86-915b-90b8080df50d",
+              "name": "data_classification",
+              "value": "={{ $('Open Run for Period').first().json.data_classification }}",
+              "type": "string"
+            },
+            {
+              "id": "9d4b71d4-df12-52a7-84e4-6cd51d69f275",
+              "name": "reused_run",
+              "value": "={{ $('Open Run for Period').first().json.reused }}",
+              "type": "boolean"
+            },
+            {
+              "id": "351b11ca-215f-552a-a6a6-78c452ea6420",
+              "name": "rawtb_file",
+              "value": "={{ $('Load WF-0.1 Config').first().json.rawtb_file }}",
+              "type": "string"
+            },
+            {
+              "id": "083d5005-520c-5e44-85b6-3246aded2557",
+              "name": "rawtb_sha256",
+              "value": "={{ $('Get RAW TB Metadata').first().json.body.sha256 }}",
+              "type": "string"
+            },
+            {
+              "id": "8cd64461-a533-5791-8be1-04d95bc1570f",
+              "name": "n8n_execution_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4023c7b3-cdc4-50af-9398-8bcbface707b",
+      "name": "Result: WF-0.1 (recorded, duplicate submission)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2420,
+        -200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "8ecc62eb-8649-5463-ab5e-3b46b67a0a0f",
+              "name": "workflow",
+              "value": "WF-0.1",
+              "type": "string"
+            },
+            {
+              "id": "6d4a2ca0-b9ce-573d-ad3e-a4e43fd0c42b",
+              "name": "action",
+              "value": "ALREADY_COMPLETED",
+              "type": "string"
+            },
+            {
+              "id": "acc84c70-a994-5326-a812-a58d8fa12447",
+              "name": "status",
+              "value": "={{ $('Plan WF-0.1').first().json.status }}",
+              "type": "string"
+            },
+            {
+              "id": "0f81d6d6-73c0-55fe-8594-afd8cd7a3d53",
+              "name": "proceed",
+              "value": "={{ $('Plan WF-0.1').first().json.proceed }}",
+              "type": "boolean"
+            },
+            {
+              "id": "1528603a-dd30-5e27-bdf6-23669a178cee",
+              "name": "blocking_count",
+              "value": "={{ $('Plan WF-0.1').first().json.blocking_count }}",
+              "type": "number"
+            },
+            {
+              "id": "1fb041f2-7753-5e54-9bc4-e3a9e331bfa6",
+              "name": "info_count",
+              "value": "={{ $('Plan WF-0.1').first().json.info_count }}",
+              "type": "number"
+            },
+            {
+              "id": "812cebce-25c1-507e-b13f-c9a1f4562a55",
+              "name": "rows_in",
+              "value": "={{ $('Plan WF-0.1').first().json.rows_in }}",
+              "type": "number"
+            },
+            {
+              "id": "8b339fbc-388c-538a-87a3-3ab48f22f405",
+              "name": "rows_out",
+              "value": "={{ $('Plan WF-0.1').first().json.rows_out }}",
+              "type": "number"
+            },
+            {
+              "id": "00fa3e0a-d991-5e44-bf9a-0bb83524d279",
+              "name": "message",
+              "value": "={{ $('Plan WF-0.1').first().json.message }}",
+              "type": "string"
+            },
+            {
+              "id": "85f9557c-8cca-5e84-8a1d-301e627b03fc",
+              "name": "run_id",
+              "value": "={{ $('Open Run for Period').first().json.run_id }}",
+              "type": "string"
+            },
+            {
+              "id": "a1b69c08-03c3-5e59-a73c-0f832502d169",
+              "name": "period",
+              "value": "={{ $('Load WF-0.1 Config').first().json.period }}",
+              "type": "string"
+            },
+            {
+              "id": "c5f4ff25-91ba-53a3-a053-95d14231c914",
+              "name": "data_classification",
+              "value": "={{ $('Open Run for Period').first().json.data_classification }}",
+              "type": "string"
+            },
+            {
+              "id": "db142be2-9d9a-59fd-97bc-0fbfe7547fc3",
+              "name": "reused_run",
+              "value": "={{ $('Open Run for Period').first().json.reused }}",
+              "type": "boolean"
+            },
+            {
+              "id": "2b7231f1-27c3-5805-b952-4b444b046ad3",
+              "name": "rawtb_file",
+              "value": "={{ $('Load WF-0.1 Config').first().json.rawtb_file }}",
+              "type": "string"
+            },
+            {
+              "id": "2fcd519d-09a2-5729-b914-050c663f6a6d",
+              "name": "rawtb_sha256",
+              "value": "={{ $('Get RAW TB Metadata').first().json.body.sha256 }}",
+              "type": "string"
+            },
+            {
+              "id": "afbf6db9-46c1-507a-9b5a-baed8c2c571b",
+              "name": "n8n_execution_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Load WF-0.1 Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger (non-production)": {
+      "main": [
+        [
+          {
+            "node": "Manual Run Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Run Request": {
+      "main": [
+        [
+          {
+            "node": "Load WF-0.1 Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load WF-0.1 Config": {
+      "main": [
+        [
+          {
+            "node": "Validate WF-0.1 Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate WF-0.1 Input": {
+      "main": [
+        [
+          {
+            "node": "Get FBL3N Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop: invalid run request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record WF-0.1 Failure": {
+      "main": [
+        [
+          {
+            "node": "Stop: WF-0.1 failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get FBL3N Metadata": {
+      "main": [
+        [
+          {
+            "node": "Get KE5Z Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get KE5Z Metadata": {
+      "main": [
+        [
+          {
+            "node": "Get RAW TB Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get RAW TB Metadata": {
+      "main": [
+        [
+          {
+            "node": "All Input Files Present?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All Input Files Present?": {
+      "main": [
+        [
+          {
+            "node": "Open Run for Period",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result: WF-0.1 FAIL (input missing)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open Run for Period": {
+      "main": [
+        [
+          {
+            "node": "Plan WF-0.1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan WF-0.1": {
+      "main": [
+        [
+          {
+            "node": "WF-0.1 Needs Processing?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF-0.1 Needs Processing?": {
+      "main": [
+        [
+          {
+            "node": "Read FBL3N",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result: WF-0.1 (recorded, duplicate submission)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read FBL3N": {
+      "main": [
+        [
+          {
+            "node": "Intake FBL3N",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Intake FBL3N": {
+      "main": [
+        [
+          {
+            "node": "Verify FBL3N Identity",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify FBL3N Identity": {
+      "main": [
+        [
+          {
+            "node": "Register FBL3N",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Register FBL3N": {
+      "main": [
+        [
+          {
+            "node": "FBL3N Batches",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FBL3N Batches": {
+      "main": [
+        [
+          {
+            "node": "Split FBL3N Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split FBL3N Batches": {
+      "main": [
+        [
+          {
+            "node": "Stage FBL3N Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stage FBL3N Rows": {
+      "main": [
+        [
+          {
+            "node": "Verify FBL3N Staged",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify FBL3N Staged": {
+      "main": [
+        [
+          {
+            "node": "Read KE5Z",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read KE5Z": {
+      "main": [
+        [
+          {
+            "node": "Intake KE5Z",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Intake KE5Z": {
+      "main": [
+        [
+          {
+            "node": "Verify KE5Z Identity",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify KE5Z Identity": {
+      "main": [
+        [
+          {
+            "node": "Register KE5Z",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Register KE5Z": {
+      "main": [
+        [
+          {
+            "node": "KE5Z Batches",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "KE5Z Batches": {
+      "main": [
+        [
+          {
+            "node": "Split KE5Z Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split KE5Z Batches": {
+      "main": [
+        [
+          {
+            "node": "Stage KE5Z Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stage KE5Z Rows": {
+      "main": [
+        [
+          {
+            "node": "Verify KE5Z Staged",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify KE5Z Staged": {
+      "main": [
+        [
+          {
+            "node": "Begin WF-0.1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Begin WF-0.1": {
+      "main": [
+        [
+          {
+            "node": "Clean + Validate FBL3N",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean + Validate FBL3N": {
+      "main": [
+        [
+          {
+            "node": "Clean + Validate KE5Z",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean + Validate KE5Z": {
+      "main": [
+        [
+          {
+            "node": "Validate Rows + Run Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Rows + Run Context": {
+      "main": [
+        [
+          {
+            "node": "Aggregate + Build Clean Source",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate + Build Clean Source": {
+      "main": [
+        [
+          {
+            "node": "Select Source (D-095)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Source (D-095)": {
+      "main": [
+        [
+          {
+            "node": "WF-0.1 Result (SQL)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF-0.1 Result (SQL)": {
+      "main": [
+        [
+          {
+            "node": "Gate: WF-0.1 released?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gate: WF-0.1 released?": {
+      "main": [
+        [
+          {
+            "node": "Result: WF-0.1 PASS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result: WF-0.1 FAIL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "description": "Rebuild of the original WF-0.1 - SAP Input Processing: reads MIS_FBL3N_<period>.xlsx and MIS_KE5Z_<period>.xlsx from the MIS File Service, intakes them through the Workbook Builder, stages them in SQL Server and runs the WF-0.1 stages (one SQL procedure per visible node). Returns status/proceed for the run.",
+    "generator": "n8n/build_mis_wf0.py",
+    "business_logic": "none in n8n - every stage calls one SQL Server procedure (MedreichMIS_Dev); files via the MIS File Service; workbook via the MIS Workbook Builder phase mis_wf0_raw_tb"
+  },
+  "tags": []
+}

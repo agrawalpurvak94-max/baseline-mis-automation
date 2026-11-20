@@ -1,0 +1,8 @@
+﻿{
+    "published_workbook":  "C:\\Medreich-Replica\\files\\MedreichMIS\\Output\\MIS_WF0_RAWTB_2026-08_MED-MIS-20261025-052400-06c586_RELEASED.xlsx",
+    "excel_job":  "mis_wf0_rawtb_lean_20261025T052607",
+    "published_sha256":  "c01d6c2009110b7a36625405e9e6ce29b1ac9a4c6552537a3b38a0e66e82c7a8",
+    "note":  "pointer only (lean-memory live run)",
+    "live_evidence":  "C:\\Medreich-MIS-Dev\\test-output\\evidence\\mis_wf0_refactor\\20261024T174412\\memory",
+    "run_id":  "MED-MIS-20261025-052400-06c586"
+}

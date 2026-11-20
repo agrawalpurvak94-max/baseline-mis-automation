@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Medreich MIS - {{ job.period }}{% endblock %}
+{% block head %}{% if job.state == 'running' %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
+{% block body %}
+{% set r = job.result or {} %}
+<div class="card">
+  <h1>{{ job.mode_label }} &mdash; {{ job.period }}</h1>
+  <div class="flow">{{ job.sequence }}</div>
+
+  {% if job.state == 'running' %}
+    <div class="box info"><strong>Running.</strong> This page updates itself every few seconds; you can leave it open.
+      Each stage below shows the actual state recorded by the system.</div>
+  {% elif job.state == 'completed' %}
+    <div class="box ok"><strong>Completed.</strong> Every workflow finished and the final workbook was published and verified.</div>
+  {% elif job.state == 'review' %}
+    <div class="box warn"><strong>Completed &ndash; with {{ r.review_count or 0 }} review item(s) to check.</strong>
+      Every workflow finished with 0 failures and the final workbook was published and verified. Review items are
+      disclosures for Finance to look at (for example warnings or known open decisions), not errors.</div>
+  {% elif job.state == 'interrupted' %}
+    <div class="box bad"><strong>Interrupted.</strong> {{ job.error.message }}</div>
+  {% elif job.state == 'failed' %}
+    <div class="box bad"><strong>Failed at: {{ job.stages[job.error.phase].label if job.error and job.error.phase in job.stages else 'unknown stage' }}.</strong>
+      {{ job.error.message if job.error }}
+      <br>No final MIS workbook is offered for this run.</div>
+  {% endif %}
+
+  {% if job.state in ('completed', 'review') %}
+    <div class="box info"><strong>This is a technical result, not a financial approval.</strong>
+      Business validation recorded by the system: <strong>{{ 'Yes' if r.business_validated else 'No' }}</strong>.
+      Finance review and sign-off of the figures is still required.</div>
+    <p><a class="btn" href="/download/{{ job.job_id }}">Download final MIS workbook</a>
+       <span class="hint" style="margin-left:10px">{{ r.output_file }} &middot; SHA-256 <span class="mono">{{ r.output_sha256|short }}</span></span></p>
+  {% endif %}
+
+  <h2 style="margin-top:20px">Progress</h2>
+  <table>
+    {% for key, s in job.stages.items() %}
+      <tr>
+        <td style="width:34%">{{ s.label }}</td>
+        <td style="width:16%">
+          {%- if s.state == 'done' -%}<span class="pill ok">Done</span>
+          {%- elif s.state == 'running' -%}<span class="pill run">In progress</span>
+          {%- elif s.state == 'failed' -%}<span class="pill bad">Failed</span>
+          {%- elif s.state == 'skipped' -%}<span class="pill muted">Not used</span>
+          {%- else -%}<span class="pill muted">Waiting</span>{%- endif -%}
+        </td>
+        <td class="hint">{{ s.detail }}</td>
+      </tr>
+    {% endfor %}
+  </table>
+
+  {% set kids = job.lineage.children or job.lineage.children_progress %}
+  {% if kids %}
+    <h2 style="margin-top:20px">Workflow results</h2>
+    <table>
+      <tr><th>Workflow</th><th>Status</th><th>Run ID</th></tr>
+      {% for k in kids %}
+        <tr><td>{{ k.workflow }}</td>
+            <td>{% if k.verdict == 'PASS' %}<span class="pill ok">{{ k.status }}</span>
+                {% elif k.verdict == 'REVIEW' %}<span class="pill warn">{{ k.status }}</span>
+                {% else %}<span class="pill bad">{{ k.status }}</span>{% endif %}</td>
+            <td class="mono">{{ k.run_id or '' }}</td></tr>
+      {% endfor %}
+    </table>
+  {% endif %}
+
+  <details>
+    <summary>Traceability record (inputs, hashes, run IDs)</summary>
+    <table style="margin-top:8px">
+      <tr><th>Submission</th><td class="mono">{{ job.job_id }}</td></tr>
+      <tr><th>Mode</th><td>{{ job.mode_label }}</td></tr>
+      <tr><th>Reporting period</th><td>{{ job.period }}</td></tr>
+      {% for f in job.inputs %}
+        <tr><th>{{ f.label }}</th><td>{{ f.original_name }}<br><span class="mono">{{ f.sha256 }}</span></td></tr>
+      {% endfor %}
+      {% for name, L in (job.layout or {}).items() %}
+        <tr><th>{{ name }} layout</th><td>header row {{ L.header_row }}{% if L.data_rows %}, {{ L.data_rows }} data rows{% endif %} &middot;
+          {{ L.result }}{% if L.actions %}: {{ L.actions|join('; ') }}{% endif %}
+          {% if L.normalized_sha256 %}<br>copy <span class="mono">{{ L.normalized_sha256 }}</span>{% endif %}</td></tr>
+      {% endfor %}
+      {% if job.prepared_input %}
+        <tr><th>RAW TB given to WF-1</th><td>{{ job.prepared_input.input_zone_name or '(not yet placed)' }}<br>
+          <span class="mono">{{ job.prepared_input.sha256 }}</span></td></tr>
+      {% endif %}
+      {% if job.lineage.wf0_run_id %}<tr><th>WF-0 run</th><td class="mono">{{ job.lineage.wf0_run_id }} ({{ job.lineage.wf0_action }}, {{ job.lineage.wf0_status }})</td></tr>
+        <tr><th>WF-0.2 RAW TB</th><td>{{ job.lineage.wf0_output_file }}<br><span class="mono">{{ job.lineage.wf0_output_sha256 }}</span></td></tr>{% endif %}
+      {% if job.lineage.wf4_prestage_run_id %}<tr><th>WF-4 pre-run (stages WF-5's input)</th><td class="mono">{{ job.lineage.wf4_prestage_run_id }}</td></tr>{% endif %}
+      {% if job.lineage.master_run_id %}<tr><th>WF-6 master run</th><td class="mono">{{ job.lineage.master_run_id }}</td></tr>{% endif %}
+      {% if r.status %}<tr><th>WF-6 status</th><td>{{ r.status }} &middot; chain completed {{ r.chain_completed }} &middot; failures {{ r.failure_count }} &middot; review items {{ r.review_count }}</td></tr>{% endif %}
+      {% if r.output_file %}<tr><th>Final workbook</th><td>{{ r.output_file }} &middot; published {{ r.output_published }}<br><span class="mono">{{ r.output_sha256 }}</span></td></tr>{% endif %}
+    </table>
+  </details>
+
+  {% if job.error and job.error.detail %}
+    <details><summary>Technical detail (for the MIS administrator)</summary><pre>{{ job.error.detail }}</pre></details>
+  {% endif %}
+
+  <p style="margin-top:20px"><a class="btn secondary" href="/?tab={{ job.mode }}">Back to start</a></p>
+</div>
+{% endblock %}

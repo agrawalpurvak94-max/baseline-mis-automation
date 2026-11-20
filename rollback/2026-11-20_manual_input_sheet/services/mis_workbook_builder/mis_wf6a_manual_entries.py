@@ -1,0 +1,251 @@
+"""WF-6A -- the `Manual Entries` worksheet (added 2026-11-18, customer-feedback implementation).
+
+The single authoritative home for every Finance-controlled manual value in the final workbook. Yellow cells are the
+only ones Finance edits; PL INR, PL USD, BS PL Format and Mapping!B29 READ them (no second input location anywhere).
+
+Contents (nothing invented -- every row comes from an existing, documented source):
+  A. YTD amounts: every entry of `poc_hardcodes` (wf4_report_config.json): Inter-company Sales USD, Meiji sales,
+     Sales Promotion IC, the HO->plant manpower reclass (formerly typed into Mapping!B29), and the year-end adjustment
+     reclasses (EPCG depreciation, asset-sale profit/loss ...). Values migrate unchanged.
+  B. Monthly FX rates (INR per USD), one per elapsed month, values as supplied by the owner/UI (blank = not entered).
+  C. Items awaiting a customer decision (RMPM costs, sales register): listed as text only -- there is no input cell, so
+     nothing can read an undefined value.
+
+`plan()` is pure (it fixes every cell address so other writers can reference them before this sheet is created);
+`write()` renders it. Display only -- no business calculation lives here.
+
+PERSISTENCE (2026-11-19, pilot): every input below is saved per REPORTING PERIOD in SQL (ctl.manual_entry, append-only, V0024/R__24) and
+arrives in `wf4p["manual_entries"]` (payload column wf4_manual_entries). `plan()` shows the SAVED value where one exists and falls back to
+the configured default only where nothing is saved (today's behaviour, labelled "Default - not saved"); a saved blank means "cleared"
+(shown blank, 0 in the formulas -- never the old default). The storage identity of an input is (period, key) -- see `catalogue()`:
+year-to-date and per-plant values belong to the run period, the Sales Register re-allocation belongs to the month it reallocates.
+FX rates are NOT in this scheme: they already persist (ref.wf4_usd_rate_history and the UI's fx field).
+"""
+from __future__ import annotations
+
+import json
+import os
+
+import mis_wf6a_pl_statements as st
+
+SHEET = "Manual Entries"
+HEADER_ROW = 4                       # 1-indexed
+COL_ITEM, COL_PERIOD, COL_AMOUNT, COL_UNIT, COL_MAND, COL_PURPOSE, COL_FEEDS = range(7)
+MONTH_NAME = {1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "May", 6: "Jun", 7: "Jul", 8: "Aug", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dec"}
+
+
+JAPAN_LINES = (("exports", "Exports"), ("domestic", "Domestic"), ("toll_manufacturing", "Toll Manufacturing"),
+               ("product_development", "Product Development"), ("export_incentives", "Export Incentives"),
+               ("other_income", "Other Income"), ("cogs_rmpm", "COGS - RMPM"))
+
+
+def _period_label(p: str) -> str:
+    y, m = p.split("-")
+    return f"{MONTH_NAME[int(m)]} {y}"
+
+
+def _feeds(key: str, defs: list[dict]) -> str:
+    out = []
+    for ld in defs:
+        r = st.ROW_MAP.get(ld["line_key"])
+        if r is None:
+            continue
+        if ld.get("hardcode_key") == key and not ld.get("components"):
+            out.append(f"PL INR / PL USD row {r} ({ld['label'].strip()}) - YTD")
+        elif any(a.get("hardcode_key") == key for a in ld.get("adjustments", [])):
+            out.append(f"PL INR / PL USD row {r} ({ld['label'].strip()}) - adjustment")
+    if key == "manpower_reclass_lakh":
+        out.append("Mapping!B29 (display link)")
+    return "; ".join(out) or "-"
+
+
+def catalogue(current_period: str, plants: list | None = None, periods: list | None = None, poc: dict | None = None) -> list[dict]:
+    """The persisted inputs, WITHOUT any payload: [{skey, speriod, label, unit, kind, default, group, purpose}]. `skey` is the storage
+    key, `speriod` the reporting period the value belongs to. Used by the Finance UI to render the entry form; a test pins that it
+    names exactly the inputs `plan()` renders, so the two can never drift apart."""
+    if poc is None:
+        cfg = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "wf4_report_config.json"), encoding="utf-8"))
+        poc = {k: v for k, v in cfg["poc_hardcodes"].items() if isinstance(v, dict)}
+    out = []
+    for key, p in poc.items():
+        out.append({"skey": key, "speriod": current_period, "label": p.get("label") or key, "unit": "INR lakh", "kind": "YTD",
+                    "default": float(p.get("value") or 0.0), "group": "A. Amounts entered by Finance - year to date",
+                    "purpose": f"{p.get('reason') or ''} Source: {p.get('source') or ''}".strip()})
+    if plants:
+        for key, nm in (("cogs_rmpm", "RM PM"), ("cogs_other", "Other COGS")):
+            for pl in plants:
+                out.append({"skey": f"{key}:{pl}", "speriod": current_period, "label": f"{nm} - {pl}", "unit": "INR lakh", "kind": "YTD",
+                            "default": None, "group": "C. Per-plant COGS inputs", "purpose": "Per-plant COGS input (blank until Finance enters it)."})
+        for key, nm in JAPAN_LINES:
+            out.append({"skey": f"japan:{key}", "speriod": current_period, "label": f"Japan - {nm}", "unit": "INR lakh", "kind": "YTD",
+                        "default": None, "group": "C2. Unit-7 Japan carve-out", "purpose": "Part of Unit-7's figure that belongs to Japan (blank = 0)."})
+        for pl in plants:
+            if pl == "CO":
+                continue
+            for p in periods or [current_period]:
+                out.append({"skey": f"exports_realloc:{pl}", "speriod": p, "label": f"Exports re-allocation - {pl} ({_period_label(p)})",
+                            "unit": "INR lakh", "kind": "MONTHLY", "default": None, "group": "C3. Sales Register - Exports re-allocation (per month)",
+                            "purpose": "Export sales booked in CO that belong to this plant for that month."})
+    return out
+
+
+def _saved_index(wf4p: dict) -> dict:
+    return {(e["reporting_period"], e["input_key"]): e for e in (wf4p.get("manual_entries") or [])}
+
+
+def _resolve(saved: dict, speriod: str, skey: str, default):
+    """-> (value, status text). Saved wins; a saved blank is 'cleared' (None), not the default; no saved row -> the default."""
+    e = saved.get((speriod, skey))
+    if e is None:
+        return default, ("Default - not saved" if default is not None else "Not entered")
+    amt = None if e.get("amount") is None else float(e["amount"])
+    who = str(e.get("last_updated_utc") or "")[:10]
+    carried = f"; carried from {e['carried_from_period']}" if e.get("carried_from_period") else ""
+    st_ = "Approved" if e.get("entry_status") == "APPROVED" else "Saved (draft)"
+    return amt, f"{st_} v{e.get('version_no')} {who} by {e.get('entered_by')}{carried}" + ("; cleared" if amt is None else "")
+
+
+def plan(wf4p: dict, plants: list | None = None) -> dict:
+    """-> {"rows": [...render rows...], "refs": {"hardcode:<key>": (address, value), "rate:<period>": (address, value)}}"""
+    poc = {k: v for k, v in wf4p["poc_hardcodes"].items() if isinstance(v, dict)}
+    defs = wf4p["pl_inr_line_defs"]
+    cur = wf4p.get("pl_inr_current_period")
+    periods = list(wf4p.get("pl_inr_fiscal_year_periods") or ([cur] if cur else []))
+    if cur and cur not in periods:
+        periods.append(cur)
+    rates = dict(wf4p.get("pl_usd_rate_history") or {})
+    if wf4p.get("pl_usd_current_rate") and cur:
+        rates[cur] = wf4p["pl_usd_current_rate"]
+    rows, refs = [], {}
+    saved = _saved_index(wf4p)
+    r = HEADER_ROW + 1
+    rows.append({"r": r, "kind": "section", "text": f"A. Amounts entered by Finance - year to date ({_period_label(cur) if cur else ''})"})
+    r += 1
+    for key, p in poc.items():
+        addr = f"'{SHEET}'!$C${r}"
+        val, stat = _resolve(saved, cur, key, float(p.get("value") or 0.0))
+        refs[f"hardcode:{key}"] = (addr, float(val or 0.0))
+        rows.append({"r": r, "kind": "input", "item": p.get("label") or key, "period": f"YTD to {_period_label(cur) if cur else ''}",
+                     "amount": val, "status": stat, "skey": key, "speriod": cur, "unit": "INR lakh", "mand": "Yes",
+                     "purpose": f"{p.get('reason') or ''} Source: {p.get('source') or ''}".strip(),
+                     "feeds": _feeds(key, defs), "key": key})
+        r += 1
+    r += 1
+    rows.append({"r": r, "kind": "section", "text": "B. Monthly exchange rates (INR per USD) - used by PL USD and BS PL Format"})
+    r += 1
+    for p in periods:
+        addr = f"'{SHEET}'!$C${r}"
+        v = rates.get(p)
+        refs[f"rate:{p}"] = (addr, float(v) if v not in (None, "") else None)
+        rows.append({"r": r, "kind": "input", "item": f"USD rate - {_period_label(p)}", "period": _period_label(p),
+                     "amount": float(v) if v not in (None, "") else None, "status": "From the run FX field (stored in SQL)", "unit": "INR per USD", "mand": "Yes",
+                     "purpose": "Converts that month's INR amounts to USD ('000). A blank rate shows N/A on PL USD, never a guess.",
+                     "feeds": "PL USD row 1 (that month's Actual column) -> PL USD, BS PL Format", "key": p})
+        r += 1
+    if plants:
+        r += 1
+        rows.append({"r": r, "kind": "section", "text": "C. Per-plant COGS inputs (INR lakh) - RMPM costs; blank until Finance enters them (Plant wise / Plant wise P&L)"})
+        r += 1
+        for key, nm, why in (("cogs_rmpm", "RM PM", "Raw/packing material cost per plant -- an external input in the customer's own sheet (typed value; "
+                                                       "OBR-12, Sales Register / inventory). Blank shows N/A on the plant-wise sheets."),
+                             ("cogs_other", "Other COGS", "Other cost of goods sold per plant -- the customer spreads a company-level figure by revenue "
+                                                          "share (OBR-12/13). Enter the per-plant amount; blank shows N/A.")):
+            for pl in plants:
+                addr = f"'{SHEET}'!$C${r}"
+                val, stat = _resolve(saved, cur, f"{key}:{pl}", None)
+                refs[(key, pl)] = (addr, val)
+                rows.append({"r": r, "kind": "input", "item": f"{nm} - {pl}", "period": f"YTD to {_period_label(cur) if cur else ''}",
+                             "amount": val, "status": stat, "skey": f"{key}:{pl}", "speriod": cur, "unit": "INR lakh", "mand": "No (until COGS is reported)", "purpose": why,
+                             "feeds": "Plant wise / Plant wise P&L: COGS rows, Material Consumption, Gross Margin, GM %, Consumption", "key": f"{key}:{pl}"})
+                r += 1
+        r += 1
+        rows.append({"r": r, "kind": "section", "text": "C2. Unit-7 Japan carve-out (INR lakh) - the customer's own sheet carves a Japan column out of Unit-7; "
+                                                        "no source system holds it, so enter it here (blank = 0)"})
+        r += 1
+        for key, nm in JAPAN_LINES:
+            addr = f"'{SHEET}'!$C${r}"
+            val, stat = _resolve(saved, cur, f"japan:{key}", None)
+            refs[("japan", key)] = (addr, val)
+            rows.append({"r": r, "kind": "input", "item": f"Japan - {nm}", "period": f"YTD to {_period_label(cur) if cur else ''}",
+                         "amount": val, "status": stat, "skey": f"japan:{key}", "speriod": cur, "unit": "INR lakh", "mand": "No", "key": f"japan:{key}",
+                         "purpose": "Part of Unit-7's figure that belongs to Japan. 'Plant wise P&L' shows it in the Japan column and "
+                                    "shows Unit-7 Non-Japan = Unit-7 less this value. Blank = no carve-out entered.",
+                         "feeds": "Plant wise P&L: Unit-7 Non-Japan and Japan columns"})
+            r += 1
+        r += 1
+        rows.append({"r": r, "kind": "section", "text": "C3. Sales Register - Exports re-allocation per plant, by month (INR lakh) - the customer's own sheet adds these to "
+                                                        "each plant's Exports and takes the total off CO; blank = none entered"})
+        r += 1
+        first_r = r
+        for pl in plants:
+            if pl == "CO":
+                continue                                            # CO is derived: it gives up exactly what the plants receive
+            pr0 = r
+            for p in periods:
+                addr = f"'{SHEET}'!$C${r}"
+                val, stat = _resolve(saved, p, f"exports_realloc:{pl}", None)
+                refs[("exports_realloc", pl, p)] = (addr, val)
+                rows.append({"r": r, "kind": "input", "item": f"Exports re-allocation - {pl}", "period": _period_label(p),
+                             "amount": val, "status": stat, "skey": f"exports_realloc:{pl}", "speriod": p, "unit": "INR lakh", "mand": "No", "key": f"exports_realloc:{pl}:{p}",
+                             "purpose": "Export sales booked in CO (Warehouse) by the Sales Register that belong to this plant, for that month. "
+                                        "Added to the plant's Exports on 'Plant wise'; CO's Exports is reduced by the same total, so the company "
+                                        "total does not change.",
+                             "feeds": "Plant wise row 16 (Exports) -> Plant wise P&L, Plant wise Exp is unaffected"})
+                r += 1
+            refs[("exports_realloc_rng", pl)] = (f"'{SHEET}'!$C${pr0}:$C${r - 1}", None)
+        refs[("exports_realloc_all",)] = (f"'{SHEET}'!$C${first_r}:$C${r - 1}", None)
+    r += 1
+    rows.append({"r": r, "kind": "section", "text": "D. Awaiting a customer decision (no input cell - nothing reads these yet)"})
+    r += 1
+    for item, why in [("Sales register - lines other than Exports", "Only the Exports re-allocation (section C3) is connected. The reference workbook has "
+                       "no other sales-register-fed line; Finance to say if there are more.")]:
+        rows.append({"r": r, "kind": "pending", "item": item, "purpose": why})
+        r += 1
+    return {"rows": rows, "refs": refs}
+
+
+def write(wb, plan_: dict):
+    ws = wb.add_worksheet(SHEET)
+    base = {"font_name": "Arial", "font_size": 10}
+    f = lambda **k: wb.add_format({**base, **k})
+    title, note = f(bold=True, font_size=14), f(italic=True, font_color="#595959")
+    hdr = f(bold=True, bg_color="#339966", font_color="#FFFFFF", align="center", valign="vcenter", text_wrap=True, border=1)
+    sec = f(bold=True, bg_color="#D9D9D9")
+    txt, wrap = f(border=1, valign="top"), f(border=1, valign="top", text_wrap=True)
+    inp = f(bg_color="#FFFF00", border=1, valign="top", num_format="#,##0.00")
+    ws.hide_gridlines(2)
+    ws.write_string(0, 0, "Manual Entries - Finance-controlled inputs", title)
+    ws.write_string(1, 0, "Yellow cells are the ONLY cells to edit. Every other sheet reads them; there is no other place to type these values.", note)
+    for c, h in enumerate(("Input", "Reporting period", "Amount", "Unit", "Mandatory", "Explanation / business purpose", "Feeds (sheet / line)", "Saved status")):
+        ws.write_string(HEADER_ROW - 1, c, h, hdr)
+    ws.set_row(HEADER_ROW - 1, 26.4)
+    for row in plan_["rows"]:
+        r0 = row["r"] - 1
+        if row["kind"] == "section":
+            for c in range(8):
+                ws.write_blank(r0, c, None, sec)
+            ws.write_string(r0, 0, row["text"], sec)
+        elif row["kind"] == "input":
+            ws.write_string(r0, COL_ITEM, row["item"], wrap)
+            ws.write_string(r0, COL_PERIOD, row["period"], txt)
+            if row["amount"] is None:
+                ws.write_blank(r0, COL_AMOUNT, None, inp)
+            else:
+                ws.write_number(r0, COL_AMOUNT, row["amount"], inp)
+            ws.write_comment(r0, COL_AMOUNT, "Finance-entered / Finance-verified value. Change it here and every dependent "
+                             "calculation updates; do not overwrite the formulas on other sheets.", {"width": 300, "height": 80})
+            ws.write_string(r0, COL_UNIT, row["unit"], txt)
+            ws.write_string(r0, COL_MAND, row["mand"], txt)
+            ws.write_string(r0, COL_PURPOSE, row["purpose"], wrap)
+            ws.write_string(r0, COL_FEEDS, row["feeds"], wrap)
+            ws.write_string(r0, 7, row.get("status") or "", wrap)
+        else:
+            ws.write_string(r0, COL_ITEM, row["item"], wrap)
+            for c in (COL_PERIOD, COL_AMOUNT, COL_UNIT, COL_MAND):
+                ws.write_blank(r0, c, None, txt)
+            ws.write_string(r0, COL_PURPOSE, row["purpose"], wrap)
+            ws.write_string(r0, COL_FEEDS, "Not connected", wrap)
+    for c, w in zip(range(8), (42, 18, 16, 14, 11, 70, 52, 38)):
+        ws.set_column(c, c, w)
+    ws.freeze_panes(HEADER_ROW, 1)
+    return ws

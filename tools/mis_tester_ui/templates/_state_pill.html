@@ -1,0 +1,9 @@
+{%- set s = j.state -%}
+{%- if s == 'completed' -%}<span class="pill ok">Completed</span>
+{%- elif s == 'review' -%}<span class="pill warn">Completed &ndash; review items</span>
+{%- elif s == 'running' -%}<span class="pill run">Running</span>
+{%- elif s == 'ready' -%}<span class="pill muted">Checked, not started</span>
+{%- elif s == 'invalid' -%}<span class="pill bad">Files rejected</span>
+{%- elif s == 'interrupted' -%}<span class="pill bad">Interrupted</span>
+{%- elif s == 'failed' -%}<span class="pill bad">Failed</span>
+{%- else -%}<span class="pill muted">{{ s }}</span>{%- endif -%}

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MIS Pipeline Tester</title>
+<style>
+  body { font-family: "Segoe UI", Arial, sans-serif; background:#f4f6f8; margin:0; padding:0; }
+  .wrap { max-width: 560px; margin: 40px auto; background:#fff; border-radius:10px;
+          box-shadow:0 2px 10px rgba(0,0,0,0.08); padding:32px; }
+  h1 { color:#1f3b57; font-size:22px; margin-top:0; }
+  .notice { background:#fff8e1; border:1px solid #f0c36d; border-radius:6px; padding:12px 14px;
+            font-size:13px; color:#6b5300; margin-bottom:22px; }
+  label { display:block; font-weight:600; margin-top:16px; margin-bottom:6px; color:#1f3b57; font-size:14px; }
+  select, input[type=number], input[type=text] {
+    width:100%; padding:9px 10px; border:1px solid #cfd8e3; border-radius:6px; font-size:14px; box-sizing:border-box;
+  }
+  input[type=file] { width:100%; padding:10px; border:1px dashed #9fb3c8; border-radius:6px; background:#fafcff; }
+  .hint { font-size:12px; color:#6b7684; margin-top:4px; }
+  button { margin-top:24px; width:100%; background:#1f6f43; color:#fff; border:none; padding:12px;
+           border-radius:6px; font-size:15px; font-weight:600; cursor:pointer; }
+  button:hover { background:#17542f; }
+  .errors { background:#fdecea; border:1px solid #f5a6a0; color:#8a1f12; border-radius:6px;
+            padding:10px 14px; margin-bottom:18px; font-size:13px; }
+  .errors ul { margin:4px 0 0 18px; padding:0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MIS Pipeline Tester</h1>
+  <div class="notice">
+    This runs the <strong>real</strong> system end to end (SQL + n8n + the workbook builder) and
+    publishes a real report. It behaves exactly like a production run for the month you pick, so
+    use a month you genuinely intend to test or close.
+  </div>
+
+  {% if errors %}
+    <div class="errors"><strong>Please fix the following:</strong>
+      <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+    </div>
+  {% endif %}
+
+  <form action="/run" method="post" enctype="multipart/form-data">
+    <label for="year">Year</label>
+    <input type="number" id="year" name="year" value="{{ current_year }}" min="2020" max="2035" required>
+
+    <label for="month">Month</label>
+    <select id="month" name="month" required>
+      <option value="">-- choose --</option>
+      {% for num, name in months %}
+        <option value="{{ num }}">{{ name }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="fx_rate">FX Rate (USD, optional)</label>
+    <input type="text" id="fx_rate" name="fx_rate" placeholder="e.g. 87">
+    <div class="hint">
+      Leave blank unless you specifically want to set this month's dollar rate. If this exact
+      month was already tested before with a different rate, the run will stop and tell you --
+      it will never silently overwrite a locked-in rate.
+    </div>
+
+    <label for="raw_tb_file">RAW TB file</label>
+    <input type="file" id="raw_tb_file" name="raw_tb_file" accept=".xlsx" required>
+    <div class="hint">Drop the month's RAW TB Excel file here.</div>
+
+    <button type="submit">Run Test</button>
+  </form>
+</div>
+</body>
+</html>

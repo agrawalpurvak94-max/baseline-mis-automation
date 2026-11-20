@@ -1,0 +1,819 @@
+{
+  "name": "MIS-WF-0.1 v2 - SAP Input Processing",
+  "nodes": [
+    {
+      "id": "6e542d75-3cf0-59b7-b1cb-83f223279558",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {},
+      "notes": "Called by MIS-WF-0.2 v2 (or an orchestrator) with {period: 'YYYY-MM', mode, data_classification[, submission_label]}. Nothing is defaulted on this path."
+    },
+    {
+      "id": "7685856c-b193-5b1b-9155-4789e158dc36",
+      "name": "Manual Trigger (non-production)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {},
+      "notes": "Non-production manual run: uses the defaults written in the config node (period 2026-08, mode TEST, REAL_DEV)."
+    },
+    {
+      "id": "47305f32-7b86-53bd-ad7b-56976a2dc1af",
+      "name": "Load WF-0.1 Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9d522dd4-ae8b-540d-b62e-cdbc56bf0f74",
+              "name": "period",
+              "value": "={{ $('Manual Trigger (non-production)').isExecuted ? '2026-08' : String($json.period ?? '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "811f421d-30f1-52b4-9a79-754ed0063c45",
+              "name": "mode",
+              "value": "={{ $('Manual Trigger (non-production)').isExecuted ? 'TEST' : String($json.mode ?? '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "f1d9bdf3-8b8d-5cf2-8757-631cf0f672ff",
+              "name": "data_classification",
+              "value": "={{ $('Manual Trigger (non-production)').isExecuted ? 'REAL_DEV' : String($json.data_classification ?? '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "56ef4ad9-be55-5de8-b4fa-093d4f574ef4",
+              "name": "submission_label",
+              "value": "={{ $('Manual Trigger (non-production)').isExecuted ? '' : String($json.submission_label ?? '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "e6b70611-8fc7-5bde-90b9-786d6a3d6725",
+              "name": "file_service_base_url",
+              "value": "={{ $env.MIS_FILE_SERVICE_URL || 'https://medreich-mis-file-service:8443' }}",
+              "type": "string"
+            },
+            {
+              "id": "e2010e85-f2b1-5c6e-a31c-757cf4aa25cd",
+              "name": "builder_base_url",
+              "value": "={{ $env.MIS_BUILDER_URL || 'https://medreich-mis-workbook-builder:8443' }}",
+              "type": "string"
+            },
+            {
+              "id": "4042a19a-ac17-5a6f-848c-212657d2fe44",
+              "name": "inputs",
+              "value": "={{ [['FBL3N', 'FBL3N'], ['KE5Z', 'KE5Z'], ['RAW_TB', 'RAWTB']].map(x => ({ logical_name: x[0], file_name: 'MIS_' + x[1] + '_' + String($('Manual Trigger (non-production)').isExecuted ? '2026-08' : String($json.period ?? '').trim()).trim() + '.xlsx' })) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "notes": "Run request + configuration (no secrets): the declared period, mode, classification, optional submission label, the MIS service endpoints and the three input file names of the production contract MIS_<KIND>_<YYYY-MM>.xlsx. SQL validates all of it."
+    },
+    {
+      "id": "82f2d7f5-fdaa-500c-9164-12ba9824cc88",
+      "name": "Split Input Files",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "fieldToSplitOut": "inputs",
+        "options": {}
+      }
+    },
+    {
+      "id": "02cf2540-8f1d-5a60-a8fd-97f905abe8e8",
+      "name": "Get Input File Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-0.1 Config').first().json.file_service_base_url }}/files/input/{{ encodeURIComponent($json.file_name) }}/metadata",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "notes": "One call per input file (3 items): name, size and sha-256 from the MIS File Service; 404 = missing. Statuses are judged by SQL in the next node."
+    },
+    {
+      "id": "e82a87d6-c768-5b7f-96ce-ca81da01887d",
+      "name": "Open Submission",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_open_submission @period_code = N'{{ String($('Load WF-0.1 Config').first().json.period ?? '').replace(/'/g, \"''\") }}', @mode = N'{{ String($('Load WF-0.1 Config').first().json.mode ?? '').replace(/'/g, \"''\") }}', @data_classification = N'{{ String($('Load WF-0.1 Config').first().json.data_classification ?? '').replace(/'/g, \"''\") }}', @inputs_json = N'{{ String(JSON.stringify($('Get Input File Metadata').all().map((m, i) => ({ logical_name: $('Split Input Files').all()[i].json.logical_name, file_name: $('Split Input Files').all()[i].json.file_name, http_status: m.json.statusCode, sha256: (m.json.body || {}).sha256 ?? null, size: (m.json.body || {}).size ?? null }))) ?? '').replace(/'/g, \"''\") }}', @submission_label = N'{{ String($('Load WF-0.1 Config').first().json.submission_label ?? '').replace(/'/g, \"''\") }}', @n8n_execution_id = N'{{ $execution.id }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "SQL: validates the period / mode / classification, requires all three files present, opens the run - or REUSES it for the same files (duplicate submission) - records the submitted files and plans WF-0.1. Returns one row per SAP file to load (action RUN), or ONE result row (REQUEST_INVALID / INPUT_MISSING: no run opened; ALREADY_COMPLETED: the recorded result).",
+      "executeOnce": true
+    },
+    {
+      "id": "9ac144ba-c832-55f8-88f7-2639ea3859ce",
+      "name": "Submission Accepted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "3a37a9d2-993e-52ae-896e-c84e5a907306",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "RUN",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "notes": "true = load and process (2 items: FBL3N, KE5Z); false = return the SQL result row unchanged"
+    },
+    {
+      "id": "39ef0e74-5bb5-5c86-86e6-55419ec9b9be",
+      "name": "Record WF-0.1 Failure",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3080,
+        400
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf_record_failure @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-0.1', @failed_node = N'{{ String($prevNode.name ?? '').replace(/'/g, \"''\") }}', @message = N'{{ String((() => { const out = []; const txt = (e) => typeof e === 'string' ? e : [e.httpCode ? 'HTTP ' + e.httpCode : '', e.message, typeof e.description === 'string' ? e.description : JSON.stringify(e.description ?? '')].filter(x => x).join(' | '); const add = (n, it) => { const e = it.json.error; if (e) out.push(n + ': ' + txt(e)); }; [\"Read SAP Input\", \"Intake SAP Input\", \"Stage SAP Input\", \"Clean + Validate FBL3N\", \"Clean + Validate KE5Z\", \"Validate Rows + Run Context\", \"Aggregate + Build Clean Source\", \"Finish WF-0.1\"].forEach(n => { if ($(n).isExecuted) $(n).all(1).forEach(it => add(n, it)); }); $input.all().forEach(it => add($prevNode.name, it)); return out.length ? [...new Set(out)].join(' || ') : 'failure without error text at ' + $prevNode.name; })() ?? '').replace(/'/g, \"''\") }}', @n8n_execution_id = N'{{ $execution.id }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Central failure handler: a RUNNING step is closed as a technical FAIL (run -> FAILED_TECHNICAL); an earlier failure (read / intake / staging) is recorded as an event and the same submission can be retried. The recorded message carries the error output of EVERY stage that ran. Then the workflow STOPS with an error - never a success.",
+      "executeOnce": true
+    },
+    {
+      "id": "12a9a23a-ee91-5999-b3a9-0af7003b939e",
+      "name": "Stop: WF-0.1 failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3300,
+        400
+      ],
+      "parameters": {
+        "errorMessage": "={{ $json.message }}"
+      }
+    },
+    {
+      "id": "66a92aa6-f499-5cd1-a32f-1aac0676cb2c",
+      "name": "Read SAP Input",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load WF-0.1 Config').first().json.file_service_base_url }}/files/input/{{ encodeURIComponent($json.file_name) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": false,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": false,
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS File Service API Key"
+        }
+      },
+      "notes": "Downloads each SAP export (FBL3N, KE5Z) from the MIS File Service Input folder (read only).",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "81d0bbdd-ab26-5092-859c-88cd961c8ec5",
+      "name": "Intake SAP Input",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load WF-0.1 Config').first().json.builder_base_url }}/v1/phases/mis_wf0_raw_tb/intake/{{ $('Open Submission').item.json.intake_kind }}?file_name={{ encodeURIComponent($('Open Submission').item.json.file_name) }}&batch_size=1000",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": false,
+              "fullResponse": false
+            }
+          }
+        },
+        "contentType": "binaryData",
+        "inputDataFieldName": "data"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS Workbook Builder API Key"
+        }
+      },
+      "notes": "Workbook Builder intake per file: exactly one worksheet, the key header of its kind (wrong kind = HTTP 422), the declared-period file name; returns sha-256, row count and the staging batches.",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "bdc0aec2-7c2e-5a9f-9153-e56ea694858a",
+      "name": "Stage SAP Input",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_stage_input_file @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @logical_name = '{{ String($('Open Submission').item.json.logical_name ?? '').replace(/'/g, \"''\") }}', @intake_json = N'{{ String(JSON.stringify($json) ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "SQL per file: the bytes read must be the submitted file (name + sha-256 recorded at open), register, stage every batch (idempotent; a different row is refused) and require staged rows = file rows. Raises on any violation.",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "da334f25-68a1-5315-8355-ce3908808aa2",
+      "name": "Clean + Validate FBL3N",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_assert_inputs_staged @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}'; EXEC mis.usp_run_begin_step @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @workflow_code = 'WF-0.1', @n8n_execution_id = N'{{ $execution.id }}'; EXEC mis.usp_wf01_load_fbl3n @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Guard (both SAP files registered and completely staged, else RAISES before anything starts), starts WF-0.1 for the run (lineage: this n8n execution id), then the original 'Clean + Validate FBL3N': header location, row cleanup, GL / profit centre / amount / date parsing, findings.",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "ed51d642-ba5a-5b51-a362-f8207e0801cb",
+      "name": "Clean + Validate KE5Z",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_load_ke5z @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Original 'Clean + Validate KE5Z': header location, row cleanup, company code, posting period, findings.",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "07085ee8-d7aa-5771-b8e6-ae0385dcd4e0",
+      "name": "Validate Rows + Run Context",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_validate @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Run-context checks: reporting window, approved profit centres, KE5Z GL routes, per-row validation.",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "406fd9bd-b587-5894-85a3-6f607a114dfe",
+      "name": "Aggregate + Build Clean Source",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        250
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_aggregate @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @emit = 0; EXEC mis.usp_wf01_select_source @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Original 'Aggregate + Build Clean Source': per (GL, profit centre, source) totals and the D-095 source selection (KE5Z-owned GLs from KE5Z, others from FBL3N; source-location exceptions flagged).",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "8a599eb1-35a8-5732-b6ed-05f6544627c7",
+      "name": "Finish WF-0.1",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        250
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf01_finish_result @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "notes": "Closes WF-0.1: PASS / FAIL + proceed + counts (a business FAIL is returned, never thrown) as the common result row.",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b98a6524-ecae-57d1-95bc-eaf28c686e3f",
+      "name": "WF-0.1 Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2860,
+        150
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "8eed5fc2-f921-547d-93da-ae72029ec2bb",
+              "name": "workflow",
+              "value": "={{ $json.workflow }}",
+              "type": "string"
+            },
+            {
+              "id": "ace57117-649c-5f4d-8bc8-54023e3cbedd",
+              "name": "action",
+              "value": "={{ $json.action }}",
+              "type": "string"
+            },
+            {
+              "id": "76b85b68-dd18-5636-9561-e0bc9cd7ea4f",
+              "name": "run_id",
+              "value": "={{ $json.run_id }}",
+              "type": "string"
+            },
+            {
+              "id": "81fcacb7-b99b-514a-b454-7d810b6937c6",
+              "name": "reused",
+              "value": "={{ $json.reused }}",
+              "type": "boolean"
+            },
+            {
+              "id": "52ce2a82-f4e6-5432-9497-7ad053991187",
+              "name": "period",
+              "value": "={{ $json.period }}",
+              "type": "string"
+            },
+            {
+              "id": "5d1240c4-c744-56c4-8cba-ef32035debd0",
+              "name": "data_classification",
+              "value": "={{ $json.data_classification }}",
+              "type": "string"
+            },
+            {
+              "id": "edf5d8f5-5a7e-539d-b18c-dd5e6c95143f",
+              "name": "mode",
+              "value": "={{ $json.mode }}",
+              "type": "string"
+            },
+            {
+              "id": "59c4c42d-2b79-5a1d-8dac-b39a7c1e0e64",
+              "name": "status",
+              "value": "={{ $json.status }}",
+              "type": "string"
+            },
+            {
+              "id": "1d2c81a5-d87a-56d9-9fe0-5db539bbabda",
+              "name": "proceed",
+              "value": "={{ $json.proceed }}",
+              "type": "boolean"
+            },
+            {
+              "id": "a763bb6a-63cd-55ae-bd99-2e46b8dac471",
+              "name": "blocking_count",
+              "value": "={{ $json.blocking_count }}",
+              "type": "number"
+            },
+            {
+              "id": "3bf18dcc-5ab9-537a-a9df-16f70ecae2f6",
+              "name": "info_count",
+              "value": "={{ $json.info_count }}",
+              "type": "number"
+            },
+            {
+              "id": "ae2214ab-78d7-587d-9379-89f3630c0a7c",
+              "name": "rows_in",
+              "value": "={{ $json.rows_in }}",
+              "type": "number"
+            },
+            {
+              "id": "f02eecb1-74ad-54bf-ade4-433a14aa8ff3",
+              "name": "rows_out",
+              "value": "={{ $json.rows_out }}",
+              "type": "number"
+            },
+            {
+              "id": "4f545a5b-af53-57bc-a907-69b9d91d6703",
+              "name": "message",
+              "value": "={{ $json.message }}",
+              "type": "string"
+            },
+            {
+              "id": "f5900f02-d24b-5241-a074-f38f30de3f76",
+              "name": "rawtb_file",
+              "value": "={{ $json.rawtb_file }}",
+              "type": "string"
+            },
+            {
+              "id": "f895adef-4fd7-5ee1-b3b6-5a0acf64e0d2",
+              "name": "rawtb_sha256",
+              "value": "={{ $json.rawtb_sha256 }}",
+              "type": "string"
+            },
+            {
+              "id": "b09af410-faf2-5e22-9aec-e0bfbbb0442c",
+              "name": "n8n_execution_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "notes": "The workflow's single result: the SQL result row of whichever path ran (same contract on every path)."
+    }
+  ],
+  "connections": {
+    "Record WF-0.1 Failure": {
+      "main": [
+        [
+          {
+            "node": "Stop: WF-0.1 failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Load WF-0.1 Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger (non-production)": {
+      "main": [
+        [
+          {
+            "node": "Load WF-0.1 Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load WF-0.1 Config": {
+      "main": [
+        [
+          {
+            "node": "Split Input Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Input Files": {
+      "main": [
+        [
+          {
+            "node": "Get Input File Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Input File Metadata": {
+      "main": [
+        [
+          {
+            "node": "Open Submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open Submission": {
+      "main": [
+        [
+          {
+            "node": "Submission Accepted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submission Accepted?": {
+      "main": [
+        [
+          {
+            "node": "Read SAP Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WF-0.1 Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read SAP Input": {
+      "main": [
+        [
+          {
+            "node": "Intake SAP Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Intake SAP Input": {
+      "main": [
+        [
+          {
+            "node": "Stage SAP Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stage SAP Input": {
+      "main": [
+        [
+          {
+            "node": "Clean + Validate FBL3N",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean + Validate FBL3N": {
+      "main": [
+        [
+          {
+            "node": "Clean + Validate KE5Z",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean + Validate KE5Z": {
+      "main": [
+        [
+          {
+            "node": "Validate Rows + Run Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Rows + Run Context": {
+      "main": [
+        [
+          {
+            "node": "Aggregate + Build Clean Source",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate + Build Clean Source": {
+      "main": [
+        [
+          {
+            "node": "Finish WF-0.1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish WF-0.1": {
+      "main": [
+        [
+          {
+            "node": "WF-0.1 Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record WF-0.1 Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "description": "Compact rebuild (DL-034) of the original WF-0.1 - SAP Input Processing: SQL opens/reuses the run for the declared period and its three files; FBL3N and KE5Z are read from the MIS File Service, taken in by the Workbook Builder and staged by SQL; the WF-0.1 stages run in SQL Server, one visible node each.",
+    "generator": "n8n/build_mis_wf0.py",
+    "business_logic": "none in n8n - every stage calls one SQL Server procedure (MedreichMIS_Dev); files via the MIS File Service; workbook via the MIS Workbook Builder phase mis_wf0_raw_tb"
+  },
+  "tags": []
+}

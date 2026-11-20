@@ -1,0 +1,77 @@
+{
+ "note": "hash-pinned Spike 0 artefacts used by recorded_evidence/static tests. A mismatch means the evidence changed -> tests FAIL (not skip).",
+ "files": {
+  "jobs/out/j02_V0_refresh.result.json": {
+   "sha256": "b1c39e5ceda2071da615853b8c7765ad98b09157517888bcd7dd05cca972e1d9",
+   "bytes": 213938
+  },
+  "jobs/out/j10_V0r_full.result.json": {
+   "sha256": "669e468ec028645805b9abbc0227ff8d5e6721c82dd91eb544b0cafe97bfe668",
+   "bytes": 9043
+  },
+  "jobs/out/j11_V0r_full.result.json": {
+   "sha256": "82bee47eb282bf2c0539e9a5dd56a1dec43831d464841caf5f5fd1ec5d087c7c",
+   "bytes": 215801
+  },
+  "jobs/out/j11_V0r_full_refreshed.xlsx": {
+   "sha256": "e396f38c11a7cb02230f45e53c709060356615318a75b4f1b048291bf4849636",
+   "bytes": 85099
+  },
+  "jobs/out/j12_V1_value_changed.result.json": {
+   "sha256": "71bfde44ad6357956e2fda22367a1baf5d07a4e8aac7d051f1c2bf9475a73081",
+   "bytes": 58318
+  },
+  "jobs/out/j21_mut_V2_row_appended.result.json": {
+   "sha256": "8edbb3e46d83c58c32da44b4e0d1663516136b0ca66f9947de96a57e8d4f9e97",
+   "bytes": 2200
+  },
+  "jobs/out/j22_mut_V3_row_removed.result.json": {
+   "sha256": "2511a21f59d67ea938c5ab18be4b47218ba73d6fa73ad153f0182f74dc4bc3d1",
+   "bytes": 74448
+  },
+  "jobs/out/j23_mut_V4_header_renamed.result.json": {
+   "sha256": "d9dfe2133f13b6ec6417f9c54788415c0e5d7f9439f0aa76db509c84840cf1d3",
+   "bytes": 38783
+  },
+  "jobs/out/j24_mut_V5_new_item.result.json": {
+   "sha256": "0f7b5c807334a902f21587191908b63731657c2b038dca479e02648316855100",
+   "bytes": 75707
+  },
+  "jobs/out/j25_mut_V2_row_appended.result.json": {
+   "sha256": "24ec571e76ecf6a3fa3d26632cb229cf21da84fc882300c6fab25f2030700ae0",
+   "bytes": 74071
+  },
+  "jobs/out/j30_alerts_ON.result.json": {
+   "sha256": "7020cfb81abeac3b62650491f4e522f2037bfdd9ff81bfb13e8f0072e1202f4e",
+   "bytes": 5818
+  },
+  "test-output/evidence/spike0/R4_excel_variants.json": {
+   "sha256": "b76351ebc47cf4b5631ad7c06ea3e338498c7bae8785340ca802b9efc4fa9b6e",
+   "bytes": 20438
+  },
+  "test-output/evidence/spike0/verify_j11_V0r_full.json": {
+   "sha256": "89a020cc99f5eda616081726d08ddfcc34556c188d37a971e650bda3b25badc7",
+   "bytes": 8448
+  },
+  "test-output/evidence/spike0/R8_failclosed_results.json": {
+   "sha256": "a42a48497ab80f733ecfa3ac694255f022f46a0dbaac5f3c72dc6737aa9c60d6",
+   "bytes": 9956
+  },
+  "test-output/evidence/spike0/spike0_results.md": {
+   "sha256": "7816a7e1cd571fbea33ca96f194e930366cefe35398b36879703c3326630203c",
+   "bytes": 6875
+  },
+  "bin/excel_job.ps1": {
+   "sha256": "a53e12c0a794da96c0e410265b48ff2730519cb5aa92fd9f9ac9d8bfc4f0c611",
+   "bytes": 10771
+  },
+  "bin/Invoke-ExcelJob.ps1": {
+   "sha256": "ab713ea9123daf593c00aaa75babed73f12c3cbfeed74bffbe89d3bd81ff7123",
+   "bytes": 3722
+  },
+  "bin/diag_open.ps1": {
+   "sha256": "355088393d710aed6eb148e7878caead66d93c58fd0c707023f9feae90199b9d",
+   "bytes": 2286
+  }
+ }
+}

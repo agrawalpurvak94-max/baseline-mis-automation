@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Medreich MIS - Run{% endblock %}
+{% macro period_fields() %}
+  <div class="row">
+    <div>
+      <label for="month">Reporting month</label>
+      <select id="month" name="month" required>
+        <option value="">-- choose --</option>
+        {% for num, name in months %}
+          <option value="{{ num }}" {% if form.get('month')|string == num|string %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="year">Year</label>
+      <input type="number" id="year" name="year" value="{{ form.get('year') or current_year }}" min="2020" max="2035" required>
+    </div>
+  </div>
+{% endmacro %}
+{% macro fx_field() %}
+  <label for="fx_rate">USD rate for this month (optional)</label>
+  <input type="text" id="fx_rate" name="fx_rate" placeholder="e.g. 93" value="{{ form.get('fx_rate', '') }}">
+  <div class="hint">Leave blank unless you want to set this month's USD rate for the PL USD sheet. A month whose rate
+    is already locked from an earlier run is never silently changed; the run stops and tells you.</div>
+{% endmacro %}
+{% macro file_field(name, title, hint, required=True) %}
+  <label for="{{ name }}">{{ title }}{% if not required %} <span class="hint">(see note)</span>{% endif %}</label>
+  <input type="file" id="{{ name }}" name="{{ name }}" accept=".xlsx" {% if required %}required{% endif %}>
+  <div class="hint">{{ hint }}</div>
+{% endmacro %}
+{% block body %}
+{% if active %}
+  <div class="box info">A MIS run is in progress. <a href="/status/{{ active }}">View its progress</a>. A new run can be
+    validated now but can only start once that one has finished.</div>
+{% endif %}
+
+<nav class="tabs">
+  <a href="/?tab=fullsap" class="{{ 'on' if tab == 'fullsap' }}">Full MIS Processing</a>
+  <a href="/?tab=direct" class="{{ 'on' if tab == 'direct' }}">Direct RAW TB Processing</a>
+</nav>
+<div class="card tabcard">
+  {% if errors %}
+    <div class="box bad"><strong>Please fix the following:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% endif %}
+
+  {% if tab == 'fullsap' %}
+    <h1>Full MIS Processing</h1>
+    <p class="sub">Upload the month's original SAP exports. The system builds and reconciles the RAW TB itself, then runs the MIS.</p>
+    <div class="flow">SAP exports &rarr; WF-0.1 &rarr; WF-0.2 (RAW TB build &amp; reconciliation) &rarr; WF-1 &hellip; WF-6 &rarr; final MIS workbook</div>
+    <form action="/validate/fullsap" method="post" enctype="multipart/form-data" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Checking files...';">
+      {{ period_fields() }}
+      {{ file_field("fbl3n_file", "1. FBL3N export", "SAP FBL3N line-item export for the month (one worksheet, with a 'G/L Acct' column).") }}
+      {{ file_field("ke5z_file", "2. KE5Z export", "SAP KE5Z profit-centre export for the month (one worksheet, with an 'Account' column).") }}
+      {{ file_field("sap_tb_file", "3. SAP trial balance", "The month's trial balance, columns A to M (Nature ... Difference), header on row 5. No plant columns needed; the system adds them.") }}
+      {{ file_field("budget_file", "4. Budget", "A workbook with the 'Budget 26-27' sheet (or a single budget sheet).") }}
+      {{ fx_field() }}
+      <div style="margin-top:22px"><button type="submit">Check files</button></div>
+      <div class="hint" style="margin-top:8px">Nothing is processed yet. You will see the check results and confirm before the MIS runs.</div>
+    </form>
+  {% else %}
+    <h1>Direct RAW TB Processing</h1>
+    <p class="sub">Use this when Finance has prepared or adjusted the RAW TB. Your RAW TB is used exactly as uploaded: it is never
+      regenerated, replaced or overwritten. Phase 0 (WF-0.1 / WF-0.2) is not run.</p>
+    <div class="flow">Your RAW TB &rarr; WF-1 &hellip; WF-6 &rarr; final MIS workbook</div>
+    <form action="/validate/direct" method="post" enctype="multipart/form-data" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Checking files...';">
+      {{ period_fields() }}
+      {{ file_field("raw_tb_file", "1. RAW TB", "The month's RAW TB workbook (header on row 5, plant columns 1410 ... 1510 in N to AB).") }}
+      {{ file_field("budget_file", "2. Budget", "A workbook with the 'Budget 26-27' sheet. Not needed only if your RAW TB file already contains its own 'Budget 26-27' sheet.", required=False) }}
+      {{ fx_field() }}
+      <div style="margin-top:22px"><button type="submit">Check files</button></div>
+      <div class="hint" style="margin-top:8px">Nothing is processed yet. You will see the check results and confirm before the MIS runs.</div>
+    </form>
+  {% endif %}
+</div>
+
+{% if jobs %}
+<div class="card">
+  <h2>Recent submissions</h2>
+  <table>
+    <tr><th>Submitted (UTC)</th><th>Mode</th><th>Period</th><th>Result</th><th></th></tr>
+    {% for j in jobs %}
+    <tr>
+      <td>{{ j.created_utc[:16].replace('T', ' ') }}</td>
+      <td>{{ j.mode_label }}</td>
+      <td>{{ j.period }}</td>
+      <td>{% include "_state_pill.html" %}</td>
+      <td><a href="/status/{{ j.job_id }}">Open</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+{% endblock %}

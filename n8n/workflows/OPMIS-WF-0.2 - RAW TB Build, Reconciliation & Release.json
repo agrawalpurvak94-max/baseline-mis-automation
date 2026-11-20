@@ -1,0 +1,416 @@
+{
+  "name": "OPMIS-WF-0.2 - RAW TB Build, Reconciliation & Release",
+  "nodes": [
+    {
+      "id": "3354df64-3003-575c-8ba8-6087cd6b36b4",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "f7b77d92-72d7-595e-a382-aa74b4e4204e",
+      "name": "Manual Trigger (non-production)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "5cf5567d-eb1e-542f-add3-e33041e0d04f",
+      "name": "Manual Input (run_id)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fb20b6e4-7462-523b-8226-b6cdf50120bf",
+              "name": "run_id",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "notes": "Non-production only: type the run_id minted by mis.usp_run_create. The orchestrator passes it in production."
+    },
+    {
+      "id": "c55b801d-a2c6-59d3-8a95-bc0af7f9e943",
+      "name": "Valid run_id?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "250737f0-4284-5bf9-87f9-b93b6ba81156",
+              "leftValue": "={{ $json.run_id }}",
+              "rightValue": "^MED-MIS-\\d{8}-\\d{6}-[0-9a-f]{6}$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0be766a0-3f4c-5be4-921e-4baa952f0da7",
+      "name": "Stop: malformed run_id",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        720,
+        220
+      ],
+      "parameters": {
+        "errorMessage": "run_id is not a MED-MIS-YYYYMMDD-HHMMSS-<rand6> identifier"
+      }
+    },
+    {
+      "id": "b6c4063a-e92b-5824-bcef-ad5be2e3f410",
+      "name": "Run usp_wf02_run",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=EXEC mis.usp_wf02_run @run_id = '{{ $json.run_id }}', @n8n_execution_id = '{{ $execution.id ?? '' }}'",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftSql": {
+          "id": "REPLACE_AT_IMPORT",
+          "name": "Medreich MIS \u2014 Dev"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "The procedure is idempotent per run_id (a re-run rewrites only this step's rows). Business FAILs are RETURNED, technical errors are raised."
+    },
+    {
+      "id": "4c1c916a-ddd4-5df4-a73b-966aaff14b5f",
+      "name": "Gate: proceed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "e294fd1e-8721-5933-91ba-cbf6dff363a7",
+              "leftValue": "={{ $json.proceed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5dce3e09-ad89-5cd6-808b-eda7db0ee628",
+      "name": "Result: PASS (proceed)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        -100
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3686ea7a-ed8d-5f28-bbe0-9db63fe37f67",
+              "name": "workflow",
+              "value": "OPMIS-WF-0.2",
+              "type": "string"
+            },
+            {
+              "id": "2bfc033f-f2ab-5174-9092-bddaa21de464",
+              "name": "run_id",
+              "value": "={{ $('Valid run_id?').first().json.run_id }}",
+              "type": "string"
+            },
+            {
+              "id": "b4041250-6710-5384-b30f-8a09b791666f",
+              "name": "status",
+              "value": "={{ $json.status }}",
+              "type": "string"
+            },
+            {
+              "id": "c51370ed-7fd8-5c03-9542-0acb1b268d7b",
+              "name": "proceed",
+              "value": "={{ $json.proceed }}",
+              "type": "boolean"
+            },
+            {
+              "id": "04287e8f-d20e-5d22-989a-e83f5b07d9df",
+              "name": "blocking_count",
+              "value": "={{ $json.blocking_count }}",
+              "type": "number"
+            },
+            {
+              "id": "e719a1a6-f399-5922-add7-a6e9b08284e7",
+              "name": "info_count",
+              "value": "={{ $json.info_count }}",
+              "type": "number"
+            },
+            {
+              "id": "cdaa8756-ebf0-5163-93a3-c38a96a59072",
+              "name": "rows_in",
+              "value": "={{ $json.rows_in }}",
+              "type": "number"
+            },
+            {
+              "id": "b09b2675-30e8-56aa-96df-e8736b3bc9b0",
+              "name": "rows_out",
+              "value": "={{ $json.rows_out }}",
+              "type": "number"
+            },
+            {
+              "id": "1cb948b1-62de-526e-b32b-25beba94bedb",
+              "name": "message",
+              "value": "={{ $json.message }}",
+              "type": "string"
+            },
+            {
+              "id": "8c35bcd9-3d3c-56be-8b00-ee11205489ff",
+              "name": "n8n_execution_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            },
+            {
+              "id": "eb81851f-f1a3-5200-bdcc-9e83c082d9dc",
+              "name": "static_validation_only",
+              "value": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "684dcb9b-30d2-5b70-9f12-a653e272beeb",
+      "name": "Result: FAIL (stop the chain)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        100
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9d53c754-5b2b-51a7-a98a-0a346ac9e1ae",
+              "name": "workflow",
+              "value": "OPMIS-WF-0.2",
+              "type": "string"
+            },
+            {
+              "id": "38103af9-fa86-53bd-ac9d-927f57dd9b1f",
+              "name": "run_id",
+              "value": "={{ $('Valid run_id?').first().json.run_id }}",
+              "type": "string"
+            },
+            {
+              "id": "ac3b6fd0-09c2-5d8a-b450-af19e1a58a27",
+              "name": "status",
+              "value": "={{ $json.status }}",
+              "type": "string"
+            },
+            {
+              "id": "6ccfc6c0-df26-541b-ab96-3071c875f571",
+              "name": "proceed",
+              "value": "={{ $json.proceed }}",
+              "type": "boolean"
+            },
+            {
+              "id": "bd7ff102-c533-52fe-a528-d7bcb4bcccd2",
+              "name": "blocking_count",
+              "value": "={{ $json.blocking_count }}",
+              "type": "number"
+            },
+            {
+              "id": "2a424019-3e41-5146-91d6-a346f454aee4",
+              "name": "info_count",
+              "value": "={{ $json.info_count }}",
+              "type": "number"
+            },
+            {
+              "id": "bbf762e8-d8f5-5c9f-ac73-fb487185f8f4",
+              "name": "rows_in",
+              "value": "={{ $json.rows_in }}",
+              "type": "number"
+            },
+            {
+              "id": "ec78d08b-8bd9-501c-aecf-dae850ec5ec3",
+              "name": "rows_out",
+              "value": "={{ $json.rows_out }}",
+              "type": "number"
+            },
+            {
+              "id": "136b725e-5d05-58f9-b0aa-206ee53f8b9e",
+              "name": "message",
+              "value": "={{ $json.message }}",
+              "type": "string"
+            },
+            {
+              "id": "d4d83372-3275-5469-bf7c-11af009415cc",
+              "name": "n8n_execution_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            },
+            {
+              "id": "d08c5b58-4862-5ad7-9d6a-fc01229659bf",
+              "name": "static_validation_only",
+              "value": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Valid run_id?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger (non-production)": {
+      "main": [
+        [
+          {
+            "node": "Manual Input (run_id)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Input (run_id)": {
+      "main": [
+        [
+          {
+            "node": "Valid run_id?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid run_id?": {
+      "main": [
+        [
+          {
+            "node": "Run usp_wf02_run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop: malformed run_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run usp_wf02_run": {
+      "main": [
+        [
+          {
+            "node": "Gate: proceed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gate: proceed?": {
+      "main": [
+        [
+          {
+            "node": "Result: PASS (proceed)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result: FAIL (stop the chain)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "REPLACE_WITH_OPMIS-WF-99_ID",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "description": "Runs WF-0.2 in SQL Server: joins the WF-0.1 hand-off onto the staged RAW TB by (GL, profit centre), builds K/M/AC, reconciles within the INR tolerance and applies the release gate.",
+    "generator": "n8n/build_opmis.py",
+    "business_logic": "none - all rules live in SQL procedure mis.usp_wf02_run"
+  },
+  "tags": []
+}

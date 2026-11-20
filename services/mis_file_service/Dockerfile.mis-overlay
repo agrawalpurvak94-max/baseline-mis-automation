@@ -1,0 +1,23 @@
+# Overlay build for the On-Prem MIS File Service fix (2026-10-29, CLAUDE.md §5.5/§6
+# Output-zone read-back gap). The original Dockerfile that produced
+# medreich-file-service:local was never committed to any repo this project can
+# find (server.js/package.json existed only inside the running container image,
+# pulled out via `docker cp` — see docs/migration/file-service-output-read.md
+# §1). Reconstructing the full base from `docker history` risks a subtly
+# different Node/Alpine patch level or UID/GID from the already-validated,
+# already-shared-with-Inventory-Automation base, which this project's
+# isolation rule (root CLAUDE.md) says never to touch.
+#
+# So this Dockerfile does the minimal, safe thing: start FROM the exact
+# existing, already-running image and overlay only the patched server.js.
+# Everything else (Alpine/Node version, the `fileservice` user, WORKDIR,
+# ENTRYPOINT, EXPOSE, default ENV) is inherited unchanged.
+#
+# Build (from this directory):
+#   docker build -f Dockerfile.mis-overlay -t medreich-file-service:mis-v2 .
+#
+# This produces a NEW, MIS-only tag. It never rebuilds or retags
+# medreich-file-service:local, which Inventory Automation's own
+# (non-"mis"-prefixed) file-service containers still reference.
+FROM medreich-file-service:local
+COPY server.js /app/server.js

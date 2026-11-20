@@ -1,0 +1,21 @@
+﻿{
+    "note":  "Pointer to the recorded LIVE n8n execution evidence of OPMIS-WF-0.1 / OPMIS-WF-0.2 (2026-10-23). Real n8n executions 10158,10160,10163,10165,10167,10169 against MedreichMIS_Dev.",
+    "dir":  "test-output/evidence/live_n8n/20261023T084510",
+    "sha256":  {
+                   "pre/expected.json":  "b260c12a111c821ea0d6a86ac9ee99094b0f831a042c68bccffb33a91ecc4535",
+                   "pre/expected.sha256":  "82a2d949e3a916817ed474b72e91a4de4390021607f3b43acea127028c13832e",
+                   "pre/oracle_wf01.json":  "5c96ee87a4feea31a7d6f71d078c3c73e4d65fe9b2d843aa6c0915400462fc8e",
+                   "pre/oracle_wf02.json":  "b7447ee6f34b4d0c14c6a067bff4e0bfb481e67fed34d4220207d63de04db5ca",
+                   "pre/cases_meta.json":  "b4288392689c0c02a3a3bf0389003387bb236054f8fb5f84b46c2201bd12737a",
+                   "run/runs.json":  "2f7f53b86d8d54dada9ce05608dc867b0dca9524074f24d057af8349cdd3a03b",
+                   "live_sql_results_before_execution.json":  "b948cafe0698abf42135c2a26af46d50e5796a2d22e7e78dc24bf162bc120205",
+                   "live_sql_results_after_p1.json":  "e94de8799e0bfe1dea09b3ee693f7e73cb8de911fae95deba0184ea0c1ddc9e7",
+                   "live_sql_results_after_p2.json":  "2833cc95b97494a48d79feb4b8b18466f9b6fcb878cce92265112828f5fe6493",
+                   "live_sql_results.json":  "2833cc95b97494a48d79feb4b8b18466f9b6fcb878cce92265112828f5fe6493",
+                   "verify_phase1_wf01_AB.json":  "8d3aee9a78db924b9989314405910f5cc70cd093015503142c88370f50b04303",
+                   "verify_final.json":  "241b0d80ae4183049c8dda4a740d65cee3676662b99180107684bbc936d8fe6e",
+                   "n8n/execution_detail.json":  "d5dbaa5197de60cb5cc6b27466161f42594151b335fd9ad5f0be7fb7f016cd98",
+                   "n8n/executions_p1_wf01_AB.json":  "00278c08132d974e0a03d6a91438a962e5ee658d70e4cd5e879649b490a5102d",
+                   "n8n/executions_p2_wf01_wf02_CD.json":  "170b280b00bf5e0f8224fa488204d0fa4d30be386f9fef45ba59f2be49129ebe"
+               }
+}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}History {{ skey }}{% endblock %}
+{% block body %}
+<div class="card">
+  <h1>History &mdash; {{ label }} ({{ period }})</h1>
+  <p class="sub">Every change is kept; nothing is overwritten. Newest last.</p>
+  <table>
+    <tr><th>Version</th><th>Value</th><th>Status</th><th>Action</th><th>By</th><th>When (UTC)</th><th>Note / reason</th></tr>
+    {% for h in rows %}
+    <tr><td>v{{ h.version_no }}</td><td>{{ '' if h.amount is none else '%.4f'|format(h.amount) }}</td><td>{{ h.entry_status }}</td><td>{{ h.action }}</td>
+        <td>{{ h.entered_by }}<div class="hint">{{ h.identity_basis }}</div></td><td>{{ h.created_utc }}</td>
+        <td>{{ h.source_note or '' }} {{ h.change_reason or '' }}</td></tr>
+    {% endfor %}
+  </table>
+  <p><a class="btn secondary" href="/manual/{{ period }}">Back</a></p>
+</div>
+{% endblock %}

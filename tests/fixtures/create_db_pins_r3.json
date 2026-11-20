@@ -1,0 +1,12 @@
+{
+ "note": "Pin of runner revision r3 (2026-10-23): current-size differences are warnings; every other comparison stays strict; the typed confirmation is an EXACT, case-sensitive, ordinal match of 'CREATE MedreichMIS_Dev'. SQL script UNCHANGED. Any change needs a new revision, a new pin and the owner re-confirming the runner hash. Superseded r3 hash (case-insensitive confirmation, never confirmed by the owner, never run): d3d5f08c62725757acf99dd04ee8667889cbe9e2dc53871951baee41c053a7f8",
+ "superseded_sha256": [
+  "d3d5f08c62725757acf99dd04ee8667889cbe9e2dc53871951baee41c053a7f8"
+ ],
+ "files": {
+  "sql/draft/create_db/Invoke-CreateMedreichMisDev_r3.ps1": {
+   "sha256": "348c7bae8c0fe59eeb1c98cdac96d6ca57a5c3e5e3f7a935d3d9ac9b4cbf305e",
+   "bytes": 64332
+  }
+ }
+}

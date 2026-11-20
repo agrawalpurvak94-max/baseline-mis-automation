@@ -1,0 +1,149 @@
+# MIS on-prem Docker Compose (Phase B2, 2026-11-20).
+#
+# Scope: the two MIS-managed services only (Workbook Builder, File Service), built standalone
+# from this repository (services/mis_workbook_builder/Dockerfile.mis,
+# services/mis_file_service/Dockerfile.mis -- both isolated from Inventory Automation in Phase B1).
+#
+# SQL Server is deliberately NOT a service here -- it is the customer's own existing instance.
+# The customer's existing n8n is also NOT a service here by default -- MIS services never call
+# n8n; n8n calls INTO these two services over HTTP, so only n8n's own HTTP-request nodes need to
+# know these services' URLs (see docs/deployment/DEPLOYMENT_GUIDE.md §4). A minimal n8n is offered
+# as an OPT-IN profile ("with-n8n") only for a customer with no existing n8n of their own.
+#
+# Everything below is on-demand: start before a monthly run, stop after. Nothing here is configured
+# to restart automatically, matching the project's existing pilot operating model
+# (CLAUDE.md: "no unless-stopped/always restart policies, no 24/7 services").
+#
+# Usage (from this directory, or `docker compose -f deploy/docker-compose.yml ...` from the repo root):
+#   docker compose --env-file ../.env up -d                      # Workbook Builder + File Service only
+#   docker compose --env-file ../.env --profile with-n8n up -d   # + the optional minimal n8n
+#   docker compose --env-file ../.env down                       # stop; named volumes and the host
+#                                                                 # Files/Certs/Secrets directories are
+#                                                                 # NOT deleted by `down` (only `down -v`
+#                                                                 # removes named volumes -- never run
+#                                                                 # that against a real installation).
+
+name: medreich-mis
+
+services:
+  workbook-builder:
+    build:
+      context: ../services/mis_workbook_builder
+      dockerfile: Dockerfile.mis
+      args:
+        BUILD_VERSION: ${WBB_IMAGE:-medreich-mis-workbook-builder:standalone-1.0.0}
+        BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
+        BUILD_DATE: ${BUILD_DATE:-unknown}
+    image: ${WBB_IMAGE:-medreich-mis-workbook-builder:standalone-1.0.0}
+    container_name: medreich-mis-workbook-builder
+    restart: "no"
+    environment:
+      PORT: "8443"
+      TLS_CERT: /certs/workbook-builder.crt
+      TLS_KEY: /certs/workbook-builder.key
+      API_KEY_FILE: /run/secrets/wbb_api_key
+    volumes:
+      - ${CERTS_DIR}:/certs:ro
+      - ${WBB_API_KEY_FILE}:/run/secrets/wbb_api_key:ro
+    ports:
+      - "${WBB_HOST_PORT:-18444}:8443"
+    mem_limit: 1g
+    memswap_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import ssl,sys,urllib.request as u; c=ssl.create_default_context(); c.check_hostname=False; c.verify_mode=ssl.CERT_NONE; sys.exit(0 if u.urlopen('https://localhost:8443/healthz', context=c, timeout=5).status==200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    # Stateless by design: the Workbook Builder reads a JSON payload and returns .xlsx bytes over
+    # HTTP; it never writes to disk itself, so it has no data volume of its own to persist.
+    networks: [mis-net]
+
+  file-service:
+    build:
+      context: ../services/mis_file_service
+      dockerfile: Dockerfile.mis
+      args:
+        BUILD_VERSION: ${FAS_IMAGE:-medreich-mis-file-service:standalone-1.0.0}
+        BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
+        BUILD_DATE: ${BUILD_DATE:-unknown}
+    image: ${FAS_IMAGE:-medreich-mis-file-service:standalone-1.0.0}
+    container_name: medreich-mis-file-service
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      FILES_ROOT: /data
+      PORT: "8443"
+      TLS_CERT: /certs/file-service.crt
+      TLS_KEY: /certs/file-service.key
+      API_KEY_FILE: /run/secrets/fas_api_key
+      NODE_OPTIONS: --max-old-space-size=48
+    volumes:
+      # The customer's real Input/Output/Intermediate file tree. A host bind mount (not a named
+      # volume) is deliberate: the customer's IT team needs to reach these files directly outside
+      # Docker too (drop in a raw TB, pick up the published workbook).
+      - ${FILES_ROOT_HOST}:/data
+      - ${CERTS_DIR}:/certs:ro
+      - ${FAS_API_KEY_FILE}:/run/secrets/fas_api_key:ro
+    ports:
+      - "${FAS_HOST_PORT:-18443}:8443"
+    mem_limit: 128m
+    memswap_limit: 128m
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('https').get({host:'localhost',port:8443,path:'/healthz',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks: [mis-net]
+
+  # ---------------------------------------------------------------------------------------------
+  # OPTIONAL: a minimal n8n instance, only for a customer with no existing n8n of their own.
+  # Never starts by default -- requires `--profile with-n8n` explicitly (requirement 3.5).
+  # Its workflow/credential/execution-history data lives in the named volume `n8n-data`, mounted at
+  # n8n's own standard config directory (/home/node/.n8n), so `docker compose down` (without `-v`)
+  # never loses it (requirement 3.6) -- only an explicit `down -v` would, and that is never run
+  # against a real installation.
+  # ---------------------------------------------------------------------------------------------
+  n8n:
+    image: ${N8N_IMAGE:-docker.n8n.io/n8nio/n8n:1.70.3}
+    container_name: medreich-mis-n8n
+    restart: "no"
+    profiles: ["with-n8n"]
+    environment:
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      GENERIC_TIMEZONE: ${N8N_TIMEZONE:-UTC}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      # Phase B2.2: every shipped n8n workflow's own config/Set node now reads these directly via
+      # `{{ $env.MIS_BUILDER_URL || '<docker-dns-default>' }}` -- see
+      # docs/deployment/DEPLOYMENT_GUIDE.md §4 and docs/deployment/N8N_URL_CENTRALIZATION.md.
+      # The defaults below are exactly the prior hard-coded literals, so an unset value changes
+      # nothing for this bundled n8n. A customer's OWN existing n8n (Mode A) sets the same two
+      # variables in ITS OWN environment for the same reason; no compose or workflow-JSON change
+      # is needed on their side.
+      MIS_BUILDER_URL: ${MIS_BUILDER_URL:-https://medreich-mis-workbook-builder:8443}
+      MIS_FILE_SERVICE_URL: ${MIS_FILE_SERVICE_URL:-https://medreich-mis-file-service:8443}
+    volumes:
+      - n8n-data:/home/node/.n8n
+    ports:
+      - "${N8N_HOST_PORT:-5678}:5678"
+    depends_on:
+      workbook-builder:
+        condition: service_healthy
+      file-service:
+        condition: service_healthy
+    networks: [mis-net]
+
+networks:
+  mis-net:
+    name: mis-net
+
+volumes:
+  # Only the optional n8n's own config/credentials/execution history is a named (Docker-managed)
+  # volume. MIS's own files (Input/Output/Intermediate) are a host bind mount above, by design --
+  # requirement 7/8 is satisfied either way: neither is ephemeral container storage, and neither is
+  # deleted by a plain `docker compose down`.
+  n8n-data:
+    name: medreich-mis-n8n-data

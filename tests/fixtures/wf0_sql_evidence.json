@@ -1,0 +1,5 @@
+﻿{
+    "note":  "Pointer to the recorded live-SQL evidence of the foundation + WF-0.1 + WF-0.2 suite (tests/sqlharness/Run-Wf0Suite.ps1) against MedreichMIS_Dev. Refresh by re-running the suite and updating bundle + manifest_sha256 when SQL objects or the harness change.",
+    "bundle":  "test-output/evidence/wf0_sql/20261025T053118",
+    "manifest_sha256":  "680675acee7ae447d9045373dcfaa9482485c1302f1cadce71e5ad2a1d29cabb"
+}

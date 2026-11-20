@@ -1,0 +1,25 @@
+{
+    "note": "Pointer to the OFFLINE evidence of WF-0.1/WF-0.2 business logic on the real working workbook (original n8n JavaScript executed with node, Python oracle, 16 real-data scenarios, independent checks, generated workbook, real Excel recalculation). Contains real client data: lives only in the git-ignored test-output folder.",
+    "dir": "test-output/evidence/raw_tb_offline/20261025T164233",
+    "sha256": {
+        "compare_report_period_apr2026.json": "0b98ba54eb1f6a8fcd880b4aa119132d127580d5cb6bd71a216ce39f3c74e309",
+        "compare_report_period_null.json": "0b98ba54eb1f6a8fcd880b4aa119132d127580d5cb6bd71a216ce39f3c74e309",
+        "independent_checks.json": "5f35975161766a4da9cbbee77e3eb5552b3cb13c62f9e2314dd52fa41126757e",
+        "period_apr2026.json": "3a325cc38e52dde9b3ac859367bf7661a2c67ee4eb17e739671d307eadf0551f",
+        "scenarios_report.json": "e2a7ac29f715e49981549b6e32b1851b414756146a8b349b251bbda364b4da58",
+        "source_workbook.txt": "af3d91aa90e2a6964f5468903fcd02ea51282c0ce270be174f2fa62bfe1fa559",
+        "inputs/fbl3n.json": "df23e262b68ae96999556765ead32f11cdc148f3055e5e46ba3e2acb10c1b702",
+        "inputs/ke5z.json": "00acb28bac55b7f0060ef4766d4927c337328f98ddffb353ab66e67a7b244274",
+        "inputs/raw_tb_input.json": "7f2fb98833d90a3ec030d69ba36c7a4a735be7fd76103341f24ce23949c8a957",
+        "inputs/reference.json": "937a57f223c5050d8e8fb2914f3fb9ac98fd644ca7ec63a0bcbf54b4d3e27ebf",
+        "js_as_is/js_results_period_apr2026.json": "2e22e3ff766e27661d3d2faa9103c23a527204b51cbc1e18572fbbded050836b",
+        "js_as_is/js_results_period_null.json": "571bf7204d819aa11ab5e31b7e8af04d1bd59d56ad63bbec64ea8816b04c99dc",
+        "oracle/oracle_period_apr2026.json": "e389c738dbaa1b4f65dda6d05a82938889015248965969719ba1d6b25eee4634",
+        "oracle/oracle_period_null.json": "8b91adacda70abca4f77f5c73e15deaac0fd32ea5f3b704f7834b3c3f7810ae0",
+        "outputs/excel_recalc_check.json": "10b74887ee8f259fd940849101b663c0c28babdf95285573df98477424c08e93",
+        "outputs/excel_recalc_result.json": "3e6af3f7a5b0546406e26504af9f429e39d82cfcaf5347feabf3650a644fa944",
+        "outputs/formula_audit_static.json": "cc63d5914dbd694e37b8598de6601819879fe39052bcd34d30831d4c8b952e72",
+        "outputs/WF0_RAW_TB_working_output_apr2026.xlsx": "30999364ea3e5f7e84576cfa82d9f0efe4e433c113eb42a536fb411ac28e59a1",
+        "outputs/WF0_RAW_TB_working_output_apr2026_RECALCULATED_BY_EXCEL.xlsx": "778fd43aa15c62598e56ec40370d0f82ae57c18cf1975e50e1733bfdafc85899"
+    }
+}

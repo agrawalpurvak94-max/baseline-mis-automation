@@ -1,0 +1,6 @@
+﻿{
+    "run_id":  "MED-MIS-20261024-134724-5a1dd1",
+    "built_workbook":  "C:\\Medreich-MIS-Dev\\test-output\\evidence\\mis_services\\20261024T171243\\builder\\MIS_WF0_RAWTB_2026-08_MED-MIS-20261024-134724-5a1dd1_RELEASED.xlsx",
+    "note":  "pointers only - real data stays in the evidence folders, never in the repo",
+    "payload_path":  "C:\\Medreich-MIS-Dev\\test-output\\evidence\\real_dev\\20261024T134715\\run1\\payload.json"
+}

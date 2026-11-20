@@ -1,0 +1,9 @@
+{
+    "files":  {
+                  "sql/draft/create_db/Invoke-CreateMedreichMisDev_r2.ps1":  {
+                                                                                 "bytes":  33345,
+                                                                                 "sha256":  "054d1d7007ce765133dc1239ecd1b4bdc4d58b9a9b168bfa7995e80807a42555"
+                                                                             }
+              },
+    "note":  "Pin of runner revision r2 (2026-10-23): RAM policy = hard safety floor 700 MB + advisory 2300 MB (replaces the fixed 3000 MB gate). The SQL script and its hash are UNCHANGED. Any change needs a new pin and the owner re-confirming the runner hash."
+}

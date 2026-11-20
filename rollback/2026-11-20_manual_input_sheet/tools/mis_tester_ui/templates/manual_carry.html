@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Carry forward to {{ period }}{% endblock %}
+{% block body %}
+<div class="card">
+  <h1>Carry forward into {{ period }}</h1>
+  <p class="sub">Nothing is carried automatically. Pick the month to copy from, review what would be copied, tick the values you want, and confirm.
+  Carried values arrive as <strong>Draft</strong> (marked with their source month) and need approving like any other.
+  An Approved value in {{ period }} is never touched.</p>
+  <form method="get" class="row" style="align-items:end">
+    <div><label>Copy from (YYYY-MM)</label><input type="text" name="from" value="{{ src or '' }}" pattern="\d{4}-(0[1-9]|1[0-2])"></div>
+    <div><button class="btn secondary" type="submit">Show proposed values</button></div>
+  </form>
+  {% for e in errors %}<div class="box bad">{{ e }}</div>{% endfor %}
+  {% if msg %}<div class="box ok">{{ msg }}</div>{% endif %}
+  {% if proposal is not none %}
+    {% if proposal %}
+    <form method="post" action="/manual/{{ period }}/carry">
+      <input type="hidden" name="from" value="{{ src }}">
+      <table>
+        <tr><th></th><th>Input</th><th>{{ src }} value</th><th>{{ period }} now</th></tr>
+        {% for p in proposal %}
+        <tr><td><input type="checkbox" name="keys" value="{{ p.skey }}" {{ 'disabled' if p.blocked }}></td><td>{{ p.label }}</td>
+            <td>{{ '%.4f'|format(p.source_value) }} <span class="hint">{{ p.source_status }}</span></td>
+            <td>{{ '' if p.target_value is none else '%.4f'|format(p.target_value) }} <span class="hint">{{ p.target_status }}{{ ' - locked' if p.blocked }}</span></td></tr>
+        {% endfor %}
+      </table>
+      <p style="margin-top:16px"><button type="submit">Carry the ticked values forward</button></p>
+    </form>
+    {% else %}<div class="box warn">{{ src }} has no saved values that exist in {{ period }}.</div>{% endif %}
+  {% endif %}
+  <p><a class="btn secondary" href="/manual/{{ period }}">Back to {{ period }}</a></p>
+</div>
+{% endblock %}

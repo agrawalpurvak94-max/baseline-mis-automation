@@ -1,0 +1,349 @@
+"""WF-6A -- `Plant wise`, `Plant wise P&L` and `Plant wise income and exp pivot` in the customer's own layout
+(customer feedback round 3, 2026-11-18: "no format matched -- there should be multiple pivots, not one big pivot, follow the
+colour palette"; reference = `Trial MIS\\Medreich India - Trial - 2.xlsx`).
+
+What the reference sheets are (read from the workbook, not assumed):
+  * `Plant wise`: 11 unit columns C..M -- Unit-1 (1410), Unit-2 (1120), Unit-3 (1130), Unit-5 (1150), Unit-6 (1460), R & D (1510),
+    Unit-7 (1170), Unit-8 (1180), Unit-4 (1700), SC (1715), CO (1000+1010+1900+1910) -- and Total in N; rows 6..44.
+  * `Plant wise P&L`: a presentation of `Plant wise`: Unit-1, Unit-3, Unit-7 (Non-Japan | Japan), Unit-8, Unit-4, SC, Warehouse (=CO),
+    R & D, Total; rows 7..55.
+  * `Plant wise income and exp pivot`: SIX pivots on Current month PL, units across, each with its own page filter.
+Profit centre 1799 has no column in the customer's layout (their Total omits it too); it is disclosed in a note, never dropped silently.
+
+How the cells are made (simpler than the old engine, same business rules): every `Plant wise` amount is a live SUMIFS over
+`Current month PL` using the SAME fold definitions as WF-5's approved config (`wf5_report_config.json`: which Groupings make
+Exports, Man power Cost, ...); no pivot cell addresses are referenced, so a refreshed pivot can never shift a figure. Cached values
+are computed by the same fold in Python (python twin), so Excel's recalculation reproduces them.
+Nothing is invented: per-plant RM PM / Other COGS and the Unit-7 Japan carve-out are blank yellow inputs on `Manual Entries`
+(N/A / zero until entered); Hedging, Finance Cost, PAT, Qty and CCPC have no source and show N/A.
+"""
+from __future__ import annotations
+
+import mis_wf4_workbook as wf4
+import mis_wf5_workbook as wf5
+import mis_wf6a_mapping as mapping
+
+PW_SHEET, PL_SHEET, PIVOT_SHEET = "Plant wise", "Plant wise P&L", "Plant wise income and exp pivot"
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+# (label, profit centres)  -- the reference's own column order and membership
+COLS = [("Unit-1", ["1410"]), ("Unit-2", ["1120"]), ("Unit-3", ["1130"]), ("Unit-5", ["1150"]), ("Unit-6", ["1460"]),
+        ("R & D", ["1510"]), ("Unit-7", ["1170"]), ("Unit-8", ["1180"]), ("Unit-4", ["1700"]), ("SC", ["1715"]),
+        ("CO", ["1000", "1010", "1900", "1910"])]
+LABELS = [c[0] for c in COLS]
+C0 = 2                                  # column C
+TOT0 = C0 + len(COLS)                   # column N (0-indexed 13)
+L = wf5._idx_to_col_letter
+
+# Plant wise rows: (row, kind, key, label)
+PW_ROWS = [
+    (6, "top_income", None, "Income"), (7, "top_expenses", None, "Expenses"), (8, "na", None, "Finance Cost"), (9, "na", None, "PAT"),
+    (10, "top_consumption", None, "Consumption"), (12, "top_gm", None, "Gross Margin"),
+    (15, "header", None, "Sales"),
+    (16, "detail", "exports", "Exports"), (17, "detail", "domestic", "Domestic"),
+    (18, "na", "hedging", "Hedging / Realised Gain/ (loss)"),
+    (19, "detail", "toll_manufacturing", "Toll Manufacturing"), (20, "detail", "product_development", "Product Development"),
+    (21, "detail", "export_incentives", "Export Incentives"), (22, "detail", "other_income", "Other Income"),
+    (23, "sum", "total_income", "Total Income"),
+    (24, "cogs", "cogs_rmpm", "RM PM"), (25, "cogs", "cogs_other", "Other cogs"), (26, "material", "material_consumption", "Material Consumption"),
+    (28, "header", None, "Manufacturing Expenses:"),
+    (29, "detail", "mfg_manpower", "Man power Cost"), (30, "detail", "mfg_energy", "Energy Cost"),
+    (31, "detail", "mfg_facility", "Facility Maintenance"), (32, "detail", "mfg_lab", "Laboratory expenses"),
+    (33, "detail", "mfg_consumables", "General Consumables"), (34, "detail", "mfg_admin", "Admin Overheads"),
+    (35, "detail", "mfg_conversion", "Conversion Charges"),
+    (36, "sum", "mfg_subtotal", "Sub-total"), (39, "detail", "depreciation", "Depreciation"),
+    (41, "total_expenses", None, "Total Expenses"), (43, "gross_profit", None, "Gross Profit"), (44, "cash_profit", None, "Cash profit "),
+]
+INCOME_KEYS = {"exports", "domestic", "toll_manufacturing", "product_development", "export_incentives", "other_income"}
+
+
+def _title(period: str) -> str:
+    y, m = int(period[:4]), int(period[5:7])
+    y0 = y if m >= 4 else y - 1
+    return f"OPERATING STATEMENT FOR April {y0} to {MONTHS[m - 1]} {y}"
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _fold(facts, terms, pcs, sign):
+    """Python twin of the SUMIFS fold: sum of the profit-centre columns `pcs` over facts whose Main grouping (and Grouping,
+    when the term lists any) match."""
+    tot = 0.0
+    for f in facts:
+        for main, groupings in terms:
+            if f["op_main"] != main:
+                continue
+            if groupings and f["op_mapping"] not in groupings:
+                continue
+            tot += sum(float((f.get("units") or {}).get(pc, 0.0)) for pc in pcs)
+    return sign * tot
+
+
+def _ratio(num, den):
+    if not (_num(num) and _num(den)):
+        return "N/A"
+    return "" if den == 0 else num / den
+
+
+def write_plant_wise(wb, fmt, cfg: dict, unit_order: list, facts: list, period: str, cogs_refs: dict | None, ws=None):
+    """-> {"row_of": {key: row}, "V": {(row, col0): value}} (python-twin values, "N/A" where the sheet shows N/A)."""
+    ws = ws or wb.add_worksheet(PW_SHEET)
+    specs = {k: (terms, sign) for k, terms, sign in wf5._iter_detail_line_specs(cfg)}
+    V: dict = {}
+    row_of = {}
+    ws.write_string(0, 0, "MEDREICH LIMITED")
+    ws.write_string(2, 1, _title(period))
+    ws.write_string(2, TOT0, "INR Lakhs")
+    for ci, lab in enumerate(LABELS):
+        ws.write_string(3, C0 + ci, lab)
+    ws.write_string(3, TOT0, "Total")
+
+    def put(r, c0, formula, val):
+        V[(r, c0)] = val
+        ws.write_formula(r - 1, c0, formula, fmt["money"], val if val != "" else "")
+
+    # the summary block (rows 6-12) reads rows further down, so it is computed after them
+    for r, kind, key, label in sorted(PW_ROWS, key=lambda x: x[1].startswith("top_")):
+        ws.write_string(r - 1, 1, label)
+        if key:
+            row_of[key] = r
+        if kind == "header":
+            continue
+        cols = list(range(len(COLS)))
+        if kind == "na":
+            for c0 in [C0 + ci for ci in cols] + [TOT0]:
+                V[(r, c0)] = "N/A"
+                ws.write_string(r - 1, c0, "N/A")
+            continue
+        if kind == "detail":
+            terms, sign = specs[key]
+            sp = "-" if key in INCOME_KEYS else ""
+            for ci, (lab, pcs) in enumerate(COLS):
+                f = wf5._unit_sum_formula_for_column(terms, {"profit_centres": [pc for pc in pcs if pc in unit_order]}, unit_order, sp)
+                v = _fold(facts, terms, pcs, sign)
+                if key == "exports" and cogs_refs:
+                    # Sales Register export re-allocation (Manual Entries C3): plants gain what they are entered, CO gives up the total
+                    if lab == "CO":
+                        allr = cogs_refs.get(("exports_realloc_all",))
+                        if allr:
+                            f += f"-SUM({allr[0]})"
+                            v -= sum(x[1] or 0.0 for k, x in cogs_refs.items() if k[0] == "exports_realloc")
+                    else:
+                        rng = cogs_refs.get(("exports_realloc_rng", lab))
+                        if rng:
+                            f += f"+SUM({rng[0]})"
+                            v += sum(x[1] or 0.0 for k, x in cogs_refs.items() if k[0] == "exports_realloc" and k[1] == lab)
+                put(r, C0 + ci, f, round(v, 6) + 0.0)
+            put(r, TOT0, f"=SUM({L(C0)}{r}:{L(TOT0 - 1)}{r})", round(sum(V[(r, C0 + ci)] for ci in cols), 6))
+        elif kind == "sum":
+            first, last = (16, 22) if key == "total_income" else (29, 35)
+            for c0 in [C0 + ci for ci in cols] + [TOT0]:
+                put(r, c0, f"=SUM({L(c0)}{first}:{L(c0)}{last})", round(sum(V[(rr, c0)] for rr in range(first, last + 1)
+                                                                              if _num(V.get((rr, c0)))), 6))
+        elif kind == "cogs":
+            for ci, lab in enumerate(LABELS):
+                ref = (cogs_refs or {}).get((key, lab))
+                if ref:
+                    put(r, C0 + ci, f'=IF(ISNUMBER({ref[0]}),{ref[0]},"N/A")', ref[1] if ref[1] is not None else "N/A")
+                else:
+                    V[(r, C0 + ci)] = "N/A"
+                    ws.write_string(r - 1, C0 + ci, "N/A")
+            a, b = L(C0), L(TOT0 - 1)
+            nums = [V[(r, C0 + ci)] for ci in cols]
+            tv = round(sum(nums), 6) if all(_num(x) for x in nums) else "N/A"
+            put(r, TOT0, f'=IF(COUNT({a}{r}:{b}{r})<{len(COLS)},"N/A",SUM({a}{r}:{b}{r}))', tv)
+        elif kind == "material":
+            for c0 in [C0 + ci for ci in cols] + [TOT0]:
+                a, b = V.get((24, c0)), V.get((25, c0))
+                put(r, c0, f'=IF(COUNT({L(c0)}24:{L(c0)}25)=2,{L(c0)}24+{L(c0)}25,"N/A")',
+                    round(a + b, 6) if _num(a) and _num(b) else "N/A")
+        elif kind in ("total_expenses", "gross_profit", "cash_profit", "top_income", "top_expenses", "top_consumption", "top_gm"):
+            for c0 in [C0 + ci for ci in cols] + [TOT0]:
+                c = L(c0)
+                g = lambda rr: V.get((rr, c0))
+                mc = g(26)
+                if kind == "total_expenses":       # = Sub-total + Depreciation (+ Material Consumption once it is entered)
+                    put(r, c0, f"={c}36+{c}39+IF(ISNUMBER({c}26),{c}26,0)", round(g(36) + g(39) + (mc if _num(mc) else 0.0), 6))
+                elif kind == "gross_profit":
+                    put(r, c0, f"={c}23-{c}41", round(g(23) - g(41), 6))
+                elif kind == "cash_profit":
+                    put(r, c0, f"={c}43+{c}39", round(g(43) + g(39), 6))
+                elif kind == "top_income":
+                    put(r, c0, f"={c}23", g(23))
+                elif kind == "top_expenses":
+                    put(r, c0, f"={c}36+{c}39", round(g(36) + g(39), 6))
+                elif kind == "top_consumption":
+                    put(r, c0, f'=IF(ISNUMBER({c}26),IF(({c}16+{c}17)=0,"",{c}26/({c}16+{c}17)),"N/A")', _ratio(mc, g(16) + g(17)))
+                else:
+                    put(r, c0, f'=IF(ISNUMBER({c}26),IF(({c}16+{c}17)=0,"",({c}16+{c}17-{c}26)/({c}16+{c}17)),"N/A")',
+                        _ratio((g(16) + g(17) - mc) if _num(mc) else None, g(16) + g(17)))
+    ws.write_string(45, 1, "Profit centre 1799 has no column in this layout (the customer's own sheet leaves it out of Total too) - its "
+                           "figures are on 'Current month PL'. RM PM / Other cogs and the Japan carve-out are inputs on 'Manual Entries'.")
+    return {"row_of": row_of, "V": V}
+
+
+# ---- Plant wise P&L ---------------------------------------------------------------------------
+# P&L column (0-indexed) -> Plant wise column (0-indexed)
+PLC = {2: 2, 3: 4, 4: 8, 6: 9, 7: 10, 8: 11, 9: 12, 10: 7}           # C<-C, D<-E, E<-I, G<-J, H<-K, I<-L, J<-M, K<-H
+PL_HEAD = {2: "Unit-1", 3: "Unit-3", 4: "Unit-7", 6: "Unit-8", 7: "Unit-4", 8: "SC", 9: "Warehouse", 10: "R & D"}
+JAPAN_COL = 5                                                          # F
+PL_TOT = 11                                                            # L
+# P&L row -> (kind, Plant wise row, label, japan key)
+PLR = [
+    (7, "link", 6, "Income", None), (8, "link", 7, "Expenses", None), (9, "text", None, "Finance Cost", None), (10, "text", None, "PAT", None),
+    (11, "link", 10, "Consumption", None), (13, "link", 12, "Gross Margin", None),
+    (17, "header", None, "Sales", None),
+    (18, "link", 16, "Exports", "exports"), (19, "link", 17, "Domestic", "domestic"), (20, "link", 18, "Hedging / Realized Gain/ (loss)", None),
+    (21, "link", 19, "Toll Manufacturing", "toll_manufacturing"), (22, "link", 20, "Product Development", "product_development"),
+    (23, "link", 21, "Export Incentives", "export_incentives"), (24, "link", 22, "Other Income", "other_income"),
+    (25, "sum", (18, 24), "Total Income", None),
+    (26, "link", 24, "COGS - RMPM", "cogs_rmpm"), (27, "link", 25, "COGS - Other", None), (28, "mc", None, "Material Consumption", None),
+    (30, "gm", None, "Gross Margin ", None), (31, "gmp", None, "Gross Margin %", None),
+    (33, "header", None, "Manufacturing Expenses:", None),
+    (34, "link", 29, "Man power Cost", None), (35, "link", 30, "Energy Cost", None), (36, "link", 31, "Facility Maintenance", None),
+    (37, "link", 32, "Laboratory expenses", None), (38, "link", 33, "General Consumables", None), (39, "link", 34, "Admin Overheads", None),
+    (40, "link", 35, "Conversion Charges", None), (41, "sum", (34, 40), "Total", None),
+    (44, "link", 39, "Depreciation", None),
+    (46, "totexp", None, "Total Expenses", None), (48, "np", None, "Net Profit", None), (49, "npp", None, "Net Profit %", None),
+    (50, "cp", None, "Cash profit ", None), (51, "cpp", None, "Cash profit  %", None),
+    (53, "text", None, "Qty. in lakhs", None), (55, "text", None, "CCPC $ / 1000", None),
+]
+
+
+def write_plant_wise_pl(wb, fmt, period: str, pw: dict, manual_refs: dict | None, ws=None):
+    ws = ws or wb.add_worksheet(PL_SHEET)
+    PV = pw["V"]
+    V: dict = {}
+    ws.write_string(0, 0, "MEDREICH LIMITED")
+    ws.write_string(2, 1, _title(period))
+    ws.write_string(3, PL_TOT, "INR Lakhs")
+    ws.write_string(4, 1, "Particulars")
+    for c0, lab in PL_HEAD.items():
+        if c0 == 4:
+            ws.merge_range(4, 4, 4, 5, "Unit-7", fmt["hdr"])
+        else:
+            ws.write_string(4, c0, lab)
+    ws.write_string(4, PL_TOT, "Total")
+    ws.write_string(13, 4, "Non-Japan")
+    ws.write_string(13, 5, "Japan")
+    pwq = f"'{PW_SHEET}'!"
+    data_cols = [2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+    def put(r, c0, formula, val):
+        V[(r, c0)] = val
+        ws.write_formula(r - 1, c0, formula, fmt["money"], val if val != "" else "")
+
+    for r, kind, src, label, japan in PLR:
+        ws.write_string(r - 1, 1, label)
+        if kind == "header":
+            continue
+        if kind == "text":
+            for c0 in data_cols + [PL_TOT]:
+                V[(r, c0)] = "N/A"
+                ws.write_string(r - 1, c0, "N/A")
+            continue
+        for c0 in data_cols + [PL_TOT]:
+            c = L(c0)
+            g = lambda rr, cc=c0: V.get((rr, cc))
+            g0 = lambda rr, cc=c0: (V.get((rr, cc)) if _num(V.get((rr, cc))) else 0.0)
+            if kind == "link":
+                if c0 == PL_TOT:
+                    if r in (7, 8, 11, 13) or PV.get((src, TOT0)) == "N/A" and r not in (26, 27):   # summary block / N/A line: the Plant wise Total
+                        put(r, c0, f"={pwq}{L(TOT0)}{src}", PV.get((src, TOT0)))
+                    else:
+                        vals = [V.get((r, cc)) for cc in data_cols]
+                        if r in (26, 27):
+                            put(r, c0, f'=IF(COUNT({L(2)}{r}:{L(10)}{r})<{len(data_cols)},"N/A",SUM({L(2)}{r}:{L(10)}{r}))',
+                                round(sum(vals), 6) if all(_num(x) for x in vals) else "N/A")
+                        else:
+                            put(r, c0, f"=SUM({L(2)}{r}:{L(10)}{r})", round(sum(x for x in vals if _num(x)), 6))
+                    continue
+                if c0 == JAPAN_COL:
+                    ref = (manual_refs or {}).get(("japan", japan)) if japan else None
+                    if r in (7, 8, 11, 13):
+                        continue                                    # the carve-out applies to the detail lines only
+                    if japan is None:                               # structural zero, as in the customer's sheet
+                        V[(r, c0)] = 0.0
+                        ws.write_number(r - 1, c0, 0, fmt["money"])
+                        continue
+                    put(r, c0, f"=N({ref[0]})" if ref else "=0", (ref[1] or 0.0) if ref else 0.0)
+                    continue
+                pw_v = PV.get((src, PLC[c0]))
+                pf = f"{pwq}{L(PLC[c0])}{src}"
+                if c0 == 4 and japan and r not in (7, 8, 11, 13):  # Unit-7 Non-Japan = Unit-7 less the Japan carve-out
+                    jv = V.get((r, JAPAN_COL), 0.0)
+                    put(r, c0, f"=IF(ISNUMBER({pf}),{pf}-{L(JAPAN_COL)}{r},{pf})", round(pw_v - jv, 6) if _num(pw_v) else pw_v)
+                else:
+                    put(r, c0, f"={pf}", pw_v)
+            elif kind == "sum":
+                a, b = src
+                put(r, c0, f"=SUM({c}{a}:{c}{b})", round(sum(V[(rr, c0)] for rr in range(a, b + 1) if _num(V.get((rr, c0)))), 6))
+            elif kind == "mc":
+                a, b = g(26), g(27)
+                put(r, c0, f'=IF(COUNT({c}26:{c}27)=2,{c}26+{c}27,"N/A")', round(a + b, 6) if _num(a) and _num(b) else "N/A")
+            elif kind == "gm":
+                mc = g(28)
+                put(r, c0, f'=IF(ISNUMBER({c}28),{c}25-{c}28,"N/A")', round(g0(25) - mc, 6) if _num(mc) else "N/A")
+            elif kind == "gmp":
+                gm = g(30)
+                den = g0(18) + g0(19)
+                put(r, c0, f'=IF(ISNUMBER({c}30),IF(({c}18+{c}19)=0,"",{c}30/({c}18+{c}19)),"N/A")', _ratio(gm, den))
+            elif kind == "totexp":
+                mc = g(28)
+                put(r, c0, f"={c}41+{c}44+IF(ISNUMBER({c}28),{c}28,0)", round(g0(41) + g0(44) + (mc if _num(mc) else 0.0), 6))
+            elif kind == "np":
+                put(r, c0, f"={c}25-{c}46", round(g0(25) - g0(46), 6))
+            elif kind in ("npp", "cpp"):
+                base = 48 if kind == "npp" else 50
+                den = g0(18) + g0(19)
+                put(r, c0, f'=IFERROR({c}{base}/({c}18+{c}19),"")', _ratio(g(base) if _num(g(base)) else None, den))
+            elif kind == "cp":
+                put(r, c0, f"={c}48+{c}44", round(g0(48) + g0(44), 6))
+    ws.write_string(56, 1, "Japan column = Unit-7's carve-out entered on 'Manual Entries' (blank = none); Qty and CCPC have no source system and "
+                           "show N/A. Hedging, Finance Cost and PAT are N/A by design (see report).")
+    return {"V": V}
+
+
+def write_pivot_base(wb):
+    """The (empty) pivot sheet; the six pivots are injected after the workbook closes."""
+    return wb.add_worksheet(PIVOT_SHEET)
+
+
+# ---- the six pivots -------------------------------------------------------------------------
+_MAIN, _GRP, _SGNA, _MFG, _RD, _TBL_IDX = 3, 4, 5, 6, 7, 8
+_TOTAL, _SHORT = 10, 2
+_UNIT0 = 11
+
+
+def compute_plant_pivots(facts: list, unit_order: list, cache_id_start: int) -> list:
+    """The customer's six pivots, stacked top-down in the reference order with a clear gap that survives Excel's refreshed height:
+    1 page Main grouping = Non Operational Income + Sales; 2 = Cogs; 3 = Sales/Other Operational Income by Short Text (TOTAL);
+    4 = Expenses; 5 = Depreciation; 6 = SGNA/R & D (All) + Expenses with a Manufacturing column. Rows = Grouping, data = one
+    column per profit centre."""
+    units = list(range(_UNIT0, _UNIT0 + len(unit_order)))
+    specs = [
+        ("PT_Plant1", [_GRP], [_MAIN], units, {_MAIN: {"Non Operational Income ", "Sales"}}, {}),
+        ("PT_Plant2", [_GRP], [_MAIN], units, {_MAIN: {"Cogs"}}, {}),
+        ("PT_Plant3", [_SHORT], [_MAIN, _GRP], [_TOTAL], {}, {_MAIN: "Sales", _GRP: "Other Operational Income"}),
+        ("PT_Plant4", [_GRP], [_MAIN], units, {_MAIN: {"Expenses"}}, {}),
+        ("PT_Plant5", [_GRP], [_MAIN], units, {_MAIN: {"Depreciation"}}, {}),
+        ("PT_Plant6", [_GRP], [_SGNA, _RD, _MAIN], units + [_MFG], {_MAIN: {"Expenses"}}, {}),
+    ]
+    out = []
+    next_page_top = 1
+    for k, (name, rows, pages, data, visible, page_sel) in enumerate(specs):
+        cache = mapping._build_cmpl_cache(facts, unit_order, cache_id_start + k, extra_shared=(_SGNA, _RD))
+        shared = cache["shared"]
+        visible = {fi: set(v) for fi, v in visible.items()}
+        page_sel = {fi: v for fi, v in page_sel.items() if v in shared.get(fi, [])}
+        recs = [r for r in cache["recs"] if mapping._rec_ok(cache, r, visible, page_sel)]
+        n_leaves = len({tuple(shared[fi].index(rec[fi]) for fi in rows) for rec in recs})
+        multi = len(data) > 1
+        height = (2 if multi else 1) + n_leaves + 1
+        first_row1 = next_page_top + len(pages) + 1            # pages, one blank row, then the table
+        out.append({"cache": cache, "name": name, "row": rows, "page": pages, "data": data, "anchor": (first_row1 - 1, 0),
+                    "height": height, "visible": visible, "page_sel": page_sel})
+        next_page_top = first_row1 + height + 1 + 2           # +1 Excel's refreshed growth, +2 clear rows
+    return out
