@@ -1,0 +1,295 @@
+{
+  "$comment": "WF-5 configuration (Plant-Level MIS Engine), ported VERBATIM from the executed Google source MIS Google/config/wf5-config.json (same relationship WF-4's wf4_report_config.json has to MIS Google/config/wf4-report-config.json). WF-5 is DOWNSTREAM of the tested, LOCKED On-Prem WF-4. It CONSUMES the On-Prem WF-4 output workbook's 'Current Month PL' tab (READ ONLY, embedded as values into the WF-5 output workbook) and produces the plant-wise reporting chain. It does NOT re-do TB normalization / PL mapping / currency / budget / Current Month PL / Mapping Pivot / PL INR - those are WF-1..WF-4 and are LOCKED (CLAUDE.md Sec.8). No unexplained number lives in this file - only business rules; every forensic manual/external item from the client workbook is DISCLOSED in WF-5 Review, never applied.",
+  "phase": 5,
+  "workflow": "WF-5",
+  "workflow_name": "WF-5 - Plant-Level MIS Engine",
+  "period": "2026-07",
+  "financial_year": "2026-27",
+  "lakh_divisor": 100000,
+  "recon_tolerance_inr": 100,
+  "recon_tolerance_lakh": 0.001,
+  "$comment_tolerance": "On-Prem departure from the Google source (D-064d's recon_tolerance_lakh=0.01 = INR 1,000): per the On-Prem MIS CLAUDE.md Sec.3's binding business rule, the centralized project tolerance is INR 100 (ref.tolerance_policy / mis.fn_within_tolerance), expressed here in lakhs as 100/100000 = 0.001. This is TIGHTER than Google's own 0.01 lakh (INR 1,000) tolerance - every WF-5 recon check (R1..R6, including R2 OTHER-column) uses this centralized figure, never a workflow-specific one, matching the precedent already set by WF-4's CENTRAL_TOLERANCE_LAKH.",
+
+  "upstream": {
+    "$comment": "WF-5 reads the On-Prem WF-4 output workbook's 'Current month PL' tab (client-facing detailed fact table) as its ONE authoritative source for plant-level financial data. Layout (D-062 FINAL, matches WF-4's own _write_current_month_pl): A CoCd | B GL | C Short Text | D Main grouping | E Grouping | F SGNA | G Manufacturing | H R & D | I TBL | J diff | K TOTAL | L.. one column per profit-centre code (DYNAMIC, 15 units - ref.function_unit). WF-5 keys off D (Main grouping) + E (Grouping) + the profit-centre columns. Tab name corrected 2026-11-02 (WF-6A forensics Sec.3.2): WF-4's own sheet carried a casing defect ('Current Month PL') against the approved 11-tab deliverable's exact name, now fixed in mis_wf4_workbook.py -- this value must track it.",
+    "current_month_pl_tab": "Current month PL",
+    "cmpl_header_row": 2,
+    "cmpl_first_data_row": 3,
+    "cmpl_cocd_col_letter": "A",
+    "cmpl_gl_col_letter": "B",
+    "cmpl_short_text_col_letter": "C",
+    "cmpl_main_grouping_col_letter": "D",
+    "cmpl_grouping_col_letter": "E",
+    "cmpl_sgna_col_letter": "F",
+    "cmpl_manufacturing_col_letter": "G",
+    "cmpl_rd_col_letter": "H",
+    "cmpl_tbl_col_letter": "I",
+    "cmpl_diff_col_letter": "J",
+    "cmpl_total_col_letter": "K",
+    "cmpl_unit_first_col_letter": "L",
+    "locked_upstream": ["WF-1", "WF-2", "WF-3", "WF-4"]
+  },
+
+  "output": {
+    "$comment": "On-Prem departure from Google: WF-5 writes its OWN standalone output workbook (never the WF-4 output file - WF-1..WF-4 outputs are never modified, CLAUDE.md Sec.8). The workbook embeds a read-only values copy of 'Current Month PL' plus the 5 WF-5 tabs below. The pivot tab name is ALSO a departure: Google's own internal label 'Plant-wise Income & Expense Pivot' is 33 characters, over Excel's hard 31-character worksheet-name limit (OOXML/ECMA-376) - an XLSX with a longer name either fails to open cleanly in Excel or is silently truncated/corrupted. 'Plant wise income and exp pivot' (31 chars, exactly at the limit) is used instead - it is also the EXACT name already carried in the approved 8-tab customer deliverable contract (On-Prem MIS CLAUDE.md Sec.3), so this is not an invented shortening, it is the authoritative client-facing name.",
+    "tabs": {
+      "pivot": "Plant wise income and exp pivot",
+      "operating_statement": "Plant wise",
+      "pl": "Plant wise P&L",
+      "config": "WF-5 Config",
+      "review": "WF-5 Review"
+    },
+    "first_data_row": 3,
+    "client_facing_tabs": ["Plant wise income and exp pivot", "Plant wise", "Plant wise P&L"],
+    "control_tabs": ["WF-5 Config", "WF-5 Review"]
+  },
+
+  "plants": {
+    "$comment": "Profit-centre -> plant model. column_group: MFG (active manufacturing plant column), RD (R&D centre column), CO (SG&A / HO / Warehouse aggregate column), OTHER (dormant/unused - shown as a single catch-all so Total ties exactly to company; near-zero, flagged if material). WF-5 is plant-agnostic: adding a code to a group makes another column with NO code change. poc_validated_plant = the plant the acceptance run asserts line-by-line and reconciles.",
+    "poc_validated_plant": "1170",
+    "japan_excluded_from_poc": true,
+    "columns": [
+      { "code": "1410", "label": "Unit-1", "column_group": "MFG", "cmpl_profit_centres": ["1410"], "active": true },
+      { "code": "1130", "label": "Unit-3", "column_group": "MFG", "cmpl_profit_centres": ["1130"], "active": true },
+      { "code": "1700", "label": "Unit-4", "column_group": "MFG", "cmpl_profit_centres": ["1700"], "active": true, "obr": "OBR-5 - client to confirm Unit-4 appears as a plant column" },
+      { "code": "1170", "label": "Unit-7", "column_group": "MFG", "cmpl_profit_centres": ["1170"], "active": true, "poc_validated": true },
+      { "code": "1180", "label": "Unit-8", "column_group": "MFG", "cmpl_profit_centres": ["1180"], "active": true },
+      { "code": "1510", "label": "R & D", "column_group": "RD", "cmpl_profit_centres": ["1510"], "active": true, "obr": "OBR-5 - client to confirm R & D appears as a plant column" },
+      { "code": "CO", "label": "CO (HO/REGUL/Warehouse)", "column_group": "CO", "cmpl_profit_centres": ["1000", "1010", "1900", "1910"], "active": true, "note": "Aggregate of the 4 SG&A/HO/Warehouse profit centres. WF-5 shows CO's real spend (not the client's *0 hardcode) so Total ties to the company with NO unallocated residual. OBR-14." },
+      { "code": "OTHER", "label": "Other (dormant/unused)", "column_group": "OTHER", "cmpl_profit_centres": ["1120", "1150", "1460", "1715", "1799"], "active": true, "note": "Dormant units 1120/1150/1460 (Unit-2/5/6) + unused 1715/1799 (SC/Loan License). Shown as ONE catch-all column so Total = company exactly. Expected ~0; a material value raises a WARNING." }
+    ],
+    "total_column": { "label": "Total", "definition": "SUM of every plant/CO/OTHER column in the row (all 15 profit centres covered) == the company amount for that Main grouping + Grouping" }
+  },
+
+  "exclude_profitcentres_from_mfg_expense": {
+    "$comment": "OBR-14. The client forces the CO column to zero on every manufacturing-expense row. WF-5 does NOT reproduce a *0 hardcode; it shows CO's real spend so Total reconciles. apply=false in this build.",
+    "apply": false,
+    "profit_centres": ["1000", "1010", "1900", "1910"],
+    "obr": "OBR-14"
+  },
+
+  "income_lines": {
+    "$comment": "Each line folds one or more operational Groupings (E col of Current Month PL) within a Main grouping (D col). RAW sign (revenue negative) is FLIPPED (x -1) so income shows positive.",
+    "sign": -1,
+    "lines": [
+      { "key": "exports", "label": "Exports", "main_grouping": "Sales", "groupings": ["Exports"],
+        "manual_note": "PWA-1 / OBR-3: the client ADDS a per-plant export reallocation here. WF-5 shows the UN-reallocated pivot value only; CO retains the amount (Sales Register / YFSGM, not integrated)." },
+      { "key": "domestic", "label": "Domestic", "main_grouping": "Sales", "groupings": ["Domestic"] },
+      { "key": "toll_manufacturing", "label": "Toll Manufacturing", "main_grouping": "Sales", "groupings": ["Other Operational Income Toll"] },
+      { "key": "product_development", "label": "Product Development", "main_grouping": "Sales", "groupings": ["Other Operational Income R & D"] },
+      { "key": "export_incentives", "label": "Export Incentives", "main_grouping": "Sales", "groupings": ["Other Operational Income export"] },
+      { "key": "other_income", "label": "Other Income", "main_grouping": "Sales", "groupings": ["Other Operational Income", "Other Operational Income RM & PM", "Other Non Operational Income"],
+        "cross_section_groupings": [{ "main_grouping": "Non Operational Income", "groupings": ["*"] }] }
+    ]
+  },
+
+  "hedging_line": {
+    "$comment": "D-066. The client Plant-wise P&L carries a Hedging row with NO values. GL 3909500 'Hedging Gain/Loss' is Finance/FE (not Sales) and has no balance this period. Rendered N/A; no GL reclassification performed.",
+    "key": "hedging", "label": "Hedging / Realised Gain/(loss)",
+    "candidate_gls": [3909500],
+    "excluded_gls": ["6508000", "6508100"],
+    "deterministic_status": "AMBIGUOUS_PENDING_CLIENT",
+    "poc_render": "N/A", "review_category": "UNRESOLVED", "obr": "OBR-18"
+  },
+
+  "cogs_lines": {
+    "$comment": "D-066. None of the client's per-plant COGS (RM PM hardcoded, Other COGS a company plug) is derivable from Current Month PL at profit-centre grain. Every COGS row is N/A per plant AND Total.",
+    "render": "N/A", "review_category": "EXTERNAL SOURCE", "obr": "OBR-12",
+    "lines": [
+      { "key": "cogs_rmpm", "label_operating_statement": "COGS - RMPM", "label_plant_pl": "RM PM", "render": "N/A",
+        "deterministic_total_source": { "main_grouping": "Cogs", "groupings": ["Actual RM & PM, Sales Register"] },
+        "review_category": "EXTERNAL SOURCE", "obr": "OBR-12" },
+      { "key": "cogs_other", "label_operating_statement": "COGS - Other", "label_plant_pl": "Other COGS", "render": "N/A",
+        "review_category": "UNRESOLVED", "obr": "OBR-12 / OBR-13" }
+    ],
+    "material_consumption": { "key": "material_consumption", "label": "Material Consumption", "members": ["cogs_rmpm", "cogs_other"], "render": "N/A" }
+  },
+
+  "mfg_expense_lines": {
+    "$comment": "D-066: the client plant Mfg block is exactly the 7 lines below. 'Forwarding / Distribution', 'R & D Expenses', 'Sales Promotlon' are folded into `support_line` (client_facing:false) - still FOLDED for R3 completeness and disclosed in WF-5 Review, never rendered client-facing.",
+    "sign": 1, "main_grouping": "Expenses",
+    "lines": [
+      { "key": "mfg_manpower", "label": "Manpower Cost", "groupings": ["Manpower Cost"] },
+      { "key": "mfg_energy", "label": "Energy Cost", "groupings": ["Energy Cost"] },
+      { "key": "mfg_facility", "label": "Facility Maintenance", "groupings": ["Facility Maintenance"] },
+      { "key": "mfg_lab", "label": "Laboratory expenses", "groupings": ["Laboratory expenses"] },
+      { "key": "mfg_consumables", "label": "General Consumables", "groupings": ["General Consumables"] },
+      { "key": "mfg_admin", "label": "Admin Overheads", "groupings": ["Admin Overheads", "Legal & Professional", "Travelling Expenses", "Communication"] },
+      { "key": "mfg_conversion", "label": "Conversion Charges", "groupings": ["Conversion Charges"] }
+    ],
+    "support_line": {
+      "key": "mfg_support", "client_facing": false,
+      "label": "Expenses groupings folded for reconciliation but NOT a client plant Mfg row",
+      "groupings": ["Forwarding / Distribution", "R & D Expenses", "Sales Promotlon"],
+      "review_category": "WARNING"
+    }
+  },
+
+  "depreciation_line": {
+    "$comment": "Client row = pivot Depreciation grand total, includes Amortisation.",
+    "key": "depreciation", "label": "Depreciation", "main_grouping": "Depreciation",
+    "groupings": ["Depreciation", "Amortisation"], "sign": 1
+  },
+
+  "rollup_lines": {
+    "$comment": "WF-5 'Total Expenses' = Mfg Sub-total + Depreciation ONLY (per-plant COGS is N/A, OBR-12) - a documented difference from the client's own row 41 (which includes Material Consumption).",
+    "lines": [
+      { "key": "mfg_subtotal", "label_operating_statement": "Total", "label_plant_pl": "Sub-total", "row_type": "SUBTOTAL",
+        "members": ["mfg_manpower", "mfg_energy", "mfg_facility", "mfg_lab", "mfg_consumables", "mfg_admin", "mfg_conversion"] },
+      { "key": "total_income", "label": "Total Income", "row_type": "SUBTOTAL",
+        "members": ["exports", "domestic", "toll_manufacturing", "product_development", "export_incentives", "other_income"] },
+      { "key": "total_expenses", "label": "Total Expenses", "formula": "mfg_subtotal + depreciation" },
+      { "key": "net_profit", "label_operating_statement": "Net Profit", "label_plant_pl": "Gross Profit", "formula": "total_income - total_expenses" },
+      { "key": "cash_profit", "label": "Cash Profit", "formula": "net_profit + depreciation" }
+    ]
+  },
+
+  "kpi_lines": {
+    "$comment": "Percentage cells use =IF(<den>=0,\"\",<num>/<den>) so a zero-revenue column never yields #DIV/0!. `net_profit_pct` / `cash_profit_pct` use the full, internally-consistent total_income as the denominator for EVERY column including Total (the client's own workbook uses two different, mutually inconsistent bases for its Total column vs its per-plant columns on these exact rows - a disclosed client-workbook defect, not reproduced here).",
+    "lines": [
+      { "key": "gross_margin", "label": "Gross Margin", "kind": "na", "obr": "OBR-12" },
+      { "key": "gross_margin_pct", "label": "Gross Margin %", "kind": "na", "is_pct": true, "obr": "OBR-12" },
+      { "key": "net_profit_pct", "label": "Net Profit %", "kind": "pct", "num": "net_profit", "den": "total_income" },
+      { "key": "cash_profit_pct", "label": "Cash Profit %", "kind": "pct", "num": "cash_profit", "den": "total_income" }
+    ]
+  },
+
+  "operating_statement": {
+    "$comment": "D-066. Ordered row structure of client-facing report 1 - 'Plant-wise Operating Statement'. `kind`: header | detail | subtotal | rollup | pct | na.",
+    "rows": [
+      { "kind": "header", "label": "Income" },
+      { "kind": "detail", "key": "exports", "label": "Exports" },
+      { "kind": "detail", "key": "domestic", "label": "Domestic" },
+      { "kind": "detail", "key": "toll_manufacturing", "label": "Toll Manufacturing" },
+      { "kind": "detail", "key": "product_development", "label": "Product Development" },
+      { "kind": "detail", "key": "export_incentives", "label": "Export Incentives" },
+      { "kind": "detail", "key": "other_income", "label": "Other Income" },
+      { "kind": "subtotal", "key": "total_income", "label": "Total Income" },
+      { "kind": "header", "label": "COGS" },
+      { "kind": "na", "key": "cogs_rmpm", "label": "COGS - RMPM", "obr": "OBR-12", "explain": "External dependency - Sales Register / inventory." },
+      { "kind": "na", "key": "cogs_other", "label": "COGS - Other", "obr": "OBR-12 / OBR-13", "explain": "Company plug spread by revenue share with unexplained nudges. Not reproduced." },
+      { "kind": "subtotal", "key": "material_consumption", "label": "Material Consumption", "na_if_any_member_na": true, "obr": "OBR-12", "explain": "N/A while both members are N/A." },
+      { "kind": "header", "label": "Profitability" },
+      { "kind": "na", "key": "gross_margin", "label": "Gross Margin", "obr": "OBR-12", "explain": "N/A while Material Consumption is N/A." },
+      { "kind": "na", "key": "gross_margin_pct", "label": "Gross Margin %", "is_pct": true, "obr": "OBR-12" },
+      { "kind": "header", "label": "Manufacturing Expenses:" },
+      { "kind": "detail", "key": "mfg_manpower", "label": "Manpower Cost" },
+      { "kind": "detail", "key": "mfg_energy", "label": "Energy Cost" },
+      { "kind": "detail", "key": "mfg_facility", "label": "Facility Maintenance" },
+      { "kind": "detail", "key": "mfg_lab", "label": "Laboratory expenses" },
+      { "kind": "detail", "key": "mfg_consumables", "label": "General Consumables" },
+      { "kind": "detail", "key": "mfg_admin", "label": "Admin Overheads" },
+      { "kind": "detail", "key": "mfg_conversion", "label": "Conversion Charges" },
+      { "kind": "subtotal", "key": "mfg_subtotal", "label": "Total" },
+      { "kind": "detail", "key": "depreciation", "label": "Depreciation" },
+      { "kind": "rollup", "key": "total_expenses", "label": "Total Expenses" },
+      { "kind": "rollup", "key": "net_profit", "label": "Net Profit" },
+      { "kind": "pct", "key": "net_profit_pct", "label": "Net Profit %" },
+      { "kind": "rollup", "key": "cash_profit", "label": "Cash Profit" },
+      { "kind": "pct", "key": "cash_profit_pct", "label": "Cash Profit %" },
+      { "kind": "header", "label": "Operational statistics" },
+      { "kind": "na", "key": "qty_lakhs", "label": "Qty. in lakhs", "obr": "OBR-15", "explain": "External operational source - not in scope." },
+      { "kind": "na", "key": "ccpc", "label": "CCPC $ / 1000", "obr": "OBR-15", "explain": "Out of scope - needs quantity source + controlled FX." }
+    ]
+  },
+
+  "plant_pl": {
+    "$comment": "D-066. Report 2 - 'Plant-wise P&L'. `kind`: header | ref_os (re-point to same-key row) | ref_os_key (re-point to a different key, summary block) | na.",
+    "rows": [
+      { "kind": "header", "label": "SUMMARY" },
+      { "kind": "ref_os_key", "key": "summary_income", "label": "Income", "os_key": "total_income" },
+      { "kind": "ref_os_key", "key": "summary_expenses", "label": "Expenses", "os_key": "total_expenses" },
+      { "kind": "na", "key": "summary_finance_cost", "label": "Finance Cost", "explain": "Not computed at plant level in this build (no allocation basis)." },
+      { "kind": "na", "key": "summary_pat", "label": "PAT", "explain": "Not computed at plant level in this build." },
+      { "kind": "na", "key": "summary_consumption", "label": "Consumption", "obr": "OBR-12" },
+      { "kind": "na", "key": "summary_gross_margin", "label": "Gross Margin", "obr": "OBR-12" },
+      { "kind": "na", "key": "summary_gross_margin_pct", "label": "Gross Margin %", "is_pct": true, "obr": "OBR-12" },
+      { "kind": "header", "label": "SALES" },
+      { "kind": "ref_os", "key": "exports", "label": "Exports" },
+      { "kind": "ref_os", "key": "domestic", "label": "Domestic" },
+      { "kind": "na", "key": "hedging", "label": "Hedging / Realised Gain/(loss)", "obr": "OBR-18", "explain": "Label-only client row; see hedging_line." },
+      { "kind": "ref_os", "key": "toll_manufacturing", "label": "Toll Manufacturing" },
+      { "kind": "ref_os", "key": "product_development", "label": "Product Development" },
+      { "kind": "ref_os", "key": "export_incentives", "label": "Export Incentives" },
+      { "kind": "ref_os", "key": "other_income", "label": "Other Income" },
+      { "kind": "ref_os", "key": "total_income", "label": "Total Income" },
+      { "kind": "header", "label": "COGS" },
+      { "kind": "na", "key": "cogs_rmpm", "label": "RM PM", "obr": "OBR-12" },
+      { "kind": "na", "key": "cogs_other", "label": "Other COGS", "obr": "OBR-12 / OBR-13" },
+      { "kind": "na", "key": "material_consumption", "label": "Material Consumption", "obr": "OBR-12" },
+      { "kind": "header", "label": "MANUFACTURING EXPENSES" },
+      { "kind": "ref_os", "key": "mfg_manpower", "label": "Manpower Cost" },
+      { "kind": "ref_os", "key": "mfg_energy", "label": "Energy Cost" },
+      { "kind": "ref_os", "key": "mfg_facility", "label": "Facility Maintenance" },
+      { "kind": "ref_os", "key": "mfg_lab", "label": "Laboratory expenses" },
+      { "kind": "ref_os", "key": "mfg_consumables", "label": "General Consumables" },
+      { "kind": "ref_os", "key": "mfg_admin", "label": "Admin Overheads" },
+      { "kind": "ref_os", "key": "mfg_conversion", "label": "Conversion Charges" },
+      { "kind": "ref_os", "key": "mfg_subtotal", "label": "Sub-total" },
+      { "kind": "ref_os", "key": "depreciation", "label": "Depreciation" },
+      { "kind": "ref_os", "key": "total_expenses", "label": "Total Expenses" },
+      { "kind": "ref_os", "key": "net_profit", "label": "Gross Profit" },
+      { "kind": "ref_os", "key": "cash_profit", "label": "Cash Profit" }
+    ]
+  },
+
+  "pivot": {
+    "$comment": "Plant-wise Income & Expense Pivot = a REAL native Excel PivotTable on the embedded 'Current Month PL' tab (same mechanism as WF-4 'Mapping Pivot' - direct OOXML authoring, no Excel COM). Row groups Main grouping -> Grouping -> GL; value fields = Sum of EACH profit-centre column (dynamic). RAW sign.",
+    "native": true,
+    "row_groups": ["Main grouping", "Grouping", "GL"],
+    "value_fields_from": "every Current Month PL profit-centre column (dynamic)",
+    "sign_convention": "RAW (Sales/Income negative - matches Current Month PL)",
+    "fallback_when_native_unavailable": "a deterministic SUMIFS table labelled 'CALCULATED (not a native pivot)' - documented limitation, never a fake pivot"
+  },
+
+  "reconciliation": {
+    "checks": [
+      { "id": "R1", "name": "Total column == company Main grouping+Grouping total", "tolerance": "recon_tolerance_lakh", "hard_fail": true },
+      { "id": "R2", "name": "OTHER (dormant/unused) column ~= 0", "tolerance": "recon_tolerance_lakh", "hard_fail": false },
+      { "id": "R3", "name": "poc_validated_plant: folded groupings cover the whole column", "tolerance": "recon_tolerance_lakh", "hard_fail": true },
+      { "id": "R4", "name": "pivot grand totals == Current Month PL profit-centre column totals", "tolerance": "recon_tolerance_lakh", "hard_fail": true },
+      { "id": "R5", "name": "no WF-1..WF-4 output modified", "hard_fail": true },
+      { "id": "R6", "name": "export reallocation residual quantified (NOT forced)", "hard_fail": false, "review_category": "EXTERNAL SOURCE" }
+    ]
+  },
+
+  "manual_adjustment_register": {
+    "$comment": "Every manual / external / unresolved item found in the client Plant-wise workbook (Google forensic docs/testing/wf5-plantwise-forensic.md, OBR table C). DISCLOSED in WF-5 Review - NEVER applied.",
+    "entries": [
+      { "id": "PWA-1", "cells": "Plant wise C16/E16/I16/J16 + quads, M16 - quad", "what": "Export sales moved from CO to originating plant", "class": 5, "amount_lakh": 19740.75, "wf5_treatment": "NOT applied - plant Exports = pivot value only; CO retains the amount", "review_category": "EXTERNAL SOURCE", "obr": "OBR-3" },
+      { "id": "PWA-2", "cells": "Plant wise row 24", "what": "100% hardcoded per-plant RM & PM", "class": 7, "wf5_treatment": "NOT applied - per-plant RM-PM = N/A", "review_category": "EXTERNAL SOURCE", "obr": "OBR-12" },
+      { "id": "PWA-3", "cells": "Plant wise row 25 + N25", "what": "Company other-COGS plug, revenue-share spread, unexplained nudges", "class": 8, "wf5_treatment": "NOT applied - per-plant COGS split = N/A", "review_category": "UNRESOLVED", "obr": "OBR-12 / OBR-13" },
+      { "id": "PWA-4", "cells": "Plant wise I31 +8, L31 -10, M22 -10", "what": "small manual nudges inside Facility Maintenance / Other Income", "class": 4, "wf5_treatment": "NOT applied", "review_category": "MANUAL ADJUSTMENT", "obr": "OBR-13" },
+      { "id": "PWA-5", "cells": "Plant wise M29:M35 (...)*0", "what": "CO column forced to zero on every Mfg-expense row", "class": 3, "wf5_treatment": "NOT reproduced; WF-5 shows CO's real spend", "review_category": "MANUAL ADJUSTMENT", "obr": "OBR-14" },
+      { "id": "PWA-6", "cells": "Plant wise P&L F18 2450.28, F26 624.16", "what": "Japan (Meiji/MSP) carve-out on Unit-7", "class": 5, "wf5_treatment": "NOT applied - Japan EXCLUDED; Unit-7 = single column", "review_category": "NOT IN POC", "obr": "OBR-5" },
+      { "id": "PWA-7", "cells": "Plant wise P&L J34/J35", "what": "Warehouse column Manpower / Energy hand-entered", "class": 6, "wf5_treatment": "NOT applied (Warehouse is inside the CO column)", "review_category": "MANUAL ADJUSTMENT" },
+      { "id": "PWA-8", "cells": "Plant wise P&L H26 -0.44, E35 -46.65, M40 0.5505164", "what": "orphan constants", "class": 10, "wf5_treatment": "NOT applied", "review_category": "UNRESOLVED", "obr": "OBR-13" },
+      { "id": "PWA-9", "cells": "Plant wise P&L rows 53-55", "what": "Qty hardcoded; CCPC with inline FX", "class": 7, "wf5_treatment": "NOT IN SCOPE", "review_category": "NOT IN POC", "obr": "OBR-15" },
+      { "id": "PWA-10", "cells": "Plant wise P&L rows 72-83; Plant wise Exp rows 60-207", "what": "dead #REF! blocks + stray hardcodes", "class": "defect", "wf5_treatment": "DROPPED - not reproduced", "review_category": "NOT IN POC" },
+      { "id": "PWA-11", "cells": "Plant wise M22/I39; Plant wise Exp E216", "what": "WF-4 POC adjustment cells pulled into plant Other-Income / Depreciation", "class": 8, "wf5_treatment": "NOT applied - WF-4 already discloses these as POC hard-codes; WF-5 inherits, applies nothing", "review_category": "MANUAL ADJUSTMENT", "obr": "OBR-4" }
+    ]
+  },
+
+  "mtd": {
+    "$comment": "OBR-7. No prior-MIS source exists in this build. WF-5 populates the YTD (current-period) plant expense-by-nature from Current Month PL and leaves MTD / prior-period columns BLANK (never fabricated, never zeroed).",
+    "poc_populates": ["YTD_CURRENT_PERIOD"], "poc_blank": ["MTD", "PRIOR_PERIOD_MONTHS"]
+  },
+
+  "review_categories": ["PASS", "WARNING", "MANUAL ADJUSTMENT", "EXTERNAL SOURCE", "UNRESOLVED", "NOT IN POC"],
+  "status_values": ["PASS", "PASS_WITH_WARNINGS", "FAIL"],
+
+  "function_reclass": {
+    "$comment": "OBR-10 / OBR-11, carried forward unchanged from the Google source. These only affect the SGNA/MANUFACTURING/RD function split, which WF-5 inherits from Current Month PL UNCHANGED; WF-5 applies nothing pending client confirmation.",
+    "applies_in": "WF-5 only (WF-4 unchanged)",
+    "entries": [
+      { "obr": "OBR-10", "gl": 6101510, "company_code": 1000, "short_text": "Clinical Trial Expns",
+        "rule": { "description": "SG&A allocation is manually zeroed and reclassified to R&D.", "from_function": "SGNA", "to_function": "RD" },
+        "observed_poc": { "period": "2026-07", "amount_lakh": 4.1921, "effect": "Utilities / SG&A -4.1921 L ; R&D +4.1921 L" },
+        "wf4_applies": false, "wf5_applies": false },
+      { "obr": "OBR-11", "gl": 5501020, "company_code": 1000, "short_text": "Transport Expns",
+        "rule": { "description": "1510 / R&D amount is manually reclassified to SG&A.", "from_function": "RD", "to_function": "SGNA" },
+        "observed_poc": { "period": "2026-07", "amount_lakh": 0.4556, "effect": "R&D -0.4556 L ; SG&A +0.4556 L (approx)" },
+        "wf4_applies": false, "wf5_applies": false }
+    ]
+  }
+}

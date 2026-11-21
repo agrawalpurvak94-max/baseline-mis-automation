@@ -138,13 +138,17 @@ def test_config_has_no_unexplained_hardcoded_numbers(cfg):
 
 
 def test_config_function_reclass_unchanged():
+    """2026-11-20: OBR-10/OBR-11/OBR-11B are now APPLIED (ref.wf4_gl_function_override / V0028) --
+    no longer the disclosed-but-unused carry-forward this pin originally checked. See
+    docs/migration/wf4-wf5-function-reclass-obr10-obr11-fix.md."""
     cfg = W.load_config()
     fr = cfg["function_reclass"]
-    entries = {e["gl"]: e for e in fr["entries"]}
-    assert set(entries) == {6101510, 5501020}
+    entries = {e["obr"]: e for e in fr["entries"]}
+    assert set(entries) == {"OBR-10", "OBR-11", "OBR-11B"}
+    assert {e["gl"] for e in entries.values()} == {6101510, 5501020}
     for e in entries.values():
-        assert "amount" not in e["rule"] and "amount_lakh" not in e["rule"]
-        assert e["wf4_applies"] is False and e["wf5_applies"] is False
+        assert "amount" not in e["rule"]
+        assert e["wf4_applies"] is True and e["wf5_applies"] is True
 
 
 def test_centralized_tolerance_not_the_looser_google_default(cfg):

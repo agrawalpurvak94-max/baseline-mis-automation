@@ -210,14 +210,26 @@ BEGIN
     LEFT JOIN ref.section_map sm ON sm.main_grouping = c.op_main
     WHERE c.op_main IS NOT NULL;
 
+    -- GL-level function-split overrides (client feedback 2026-11-20, OBR-10/OBR-11, ref.wf4_gl_function_override /
+    -- V0028): the client hand-overrides the SGNA/Manufacturing/R&D split for two specific GLs in their own
+    -- "Current month PL" sheet every month (confirmed identical April through August 2026) -- this moves the
+    -- SQL-computed amounts the SAME way before the lakh columns are set, so the cached figure here matches the
+    -- formula services/mis_workbook_builder/mis_wf4_workbook.py writes for these two GLs. See
+    -- docs/migration/wf4-wf5-function-reclass-obr10-obr11-fix.md.
     INSERT calc.wf4_fact (run_id, gl, company_code, section, op_main, op_mapping, report_sign,
                           sgna_lakh, manufacturing_lakh, rd_lakh, tbl_lakh, split_sum_lakh,
                           total_lakh, diff_lakh)
     SELECT @run_id, s.gl, @company_code, s.section, s.op_main, s.op_mapping,
            ISNULL(ss.sign, 1),
-           CASE WHEN s.section = N'Operating Expenses' THEN ISNULL(sgna.amt, 0) / 100000.0 ELSE 0 END,
-           CASE WHEN s.section = N'Operating Expenses' THEN ISNULL(mfg.amt, 0) / 100000.0 ELSE 0 END,
-           CASE WHEN s.section = N'Operating Expenses' THEN ISNULL(rd.amt, 0) / 100000.0 ELSE 0 END,
+           CASE WHEN s.section = N'Operating Expenses' THEN
+               (ISNULL(sgna.amt, 0) * (1 - ov.sgna_to_rd - ov.sgna_to_mfg) + ISNULL(mfg.amt, 0) * ov.mfg_to_sgna + ISNULL(rd.amt, 0) * ov.rd_to_sgna) / 100000.0
+           ELSE 0 END,
+           CASE WHEN s.section = N'Operating Expenses' THEN
+               (ISNULL(mfg.amt, 0) * (1 - ov.mfg_to_sgna - ov.mfg_to_rd) + ISNULL(sgna.amt, 0) * ov.sgna_to_mfg + ISNULL(rd.amt, 0) * ov.rd_to_mfg) / 100000.0
+           ELSE 0 END,
+           CASE WHEN s.section = N'Operating Expenses' THEN
+               (ISNULL(rd.amt, 0) * (1 - ov.rd_to_sgna - ov.rd_to_mfg) + ISNULL(sgna.amt, 0) * ov.sgna_to_rd + ISNULL(mfg.amt, 0) * ov.mfg_to_rd) / 100000.0
+           ELSE 0 END,
            s.company_total / 100000.0,
            CASE WHEN s.section = N'Operating Expenses' THEN (ISNULL(sgna.amt, 0) + ISNULL(mfg.amt, 0) + ISNULL(rd.amt, 0)) / 100000.0 ELSE 0 END,
            ISNULL(tot.amt, 0) / 100000.0,
@@ -237,7 +249,26 @@ BEGIN
                         (s.op_mapping = N'R & D Expenses' AND u.profit_centre IN (SELECT profit_centre FROM ref.function_unit WHERE variant = @function_variant AND function_code IN ('MANUFACTURING','SGNA','RD')))
                         OR (s.op_mapping <> N'R & D Expenses' AND u.profit_centre IN (SELECT profit_centre FROM ref.function_unit WHERE variant = @function_variant AND function_code = 'RD'))
                        )) rd
-    OUTER APPLY (SELECT amt = SUM(u.amount) FROM calc.wf4_unit u WHERE u.run_id = @run_id AND u.gl = s.gl) tot;
+    OUTER APPLY (SELECT amt = SUM(u.amount) FROM calc.wf4_unit u WHERE u.run_id = @run_id AND u.gl = s.gl) tot
+    OUTER APPLY (SELECT
+                   sgna_to_rd  = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'SGNA' AND move_to_function = 'RD'), 0),
+                   sgna_to_mfg = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'SGNA' AND move_to_function = 'MANUFACTURING'), 0),
+                   mfg_to_sgna = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'MANUFACTURING' AND move_to_function = 'SGNA'), 0),
+                   mfg_to_rd   = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'MANUFACTURING' AND move_to_function = 'RD'), 0),
+                   rd_to_sgna  = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'RD' AND move_to_function = 'SGNA'), 0),
+                   rd_to_mfg   = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'RD' AND move_to_function = 'MANUFACTURING'), 0)
+                ) ov;
+
+    -- disclose every GL this run actually overrode (INFO, non-blocking -- same pattern as every other ctl.finding insert in this proc)
+    INSERT ctl.finding (run_id, workflow_code, step_code, seq, code, severity, source,
+                        sheet_or_table, row_ref, field, message)
+    SELECT @run_id, 'WF-4', 'WF4_CLASSIFY', 1000 + ROW_NUMBER() OVER (ORDER BY o.gl, o.move_from_function),
+           'WF4_GL_FUNCTION_OVERRIDE_APPLIED', 'INFO', 'SQL', N'Current month PL', NULL, N'F/G/H',
+           CONCAT(N'GL ', o.gl, N' (', o.obr, N'): ', o.move_from_function, N' -> ', o.move_to_function,
+                  N' applied per client''s own hand-overridden formula - ', o.evidence)
+    FROM ref.wf4_gl_function_override o
+    JOIN #sectioned s ON s.gl = o.gl AND s.section = N'Operating Expenses'
+    WHERE o.company_code = @company_code;
 
     INSERT calc.wf4_fact_unit (run_id, gl, profit_centre, amount_lakh)
     SELECT @run_id, u.gl, u.profit_centre, u.amount / 100000.0

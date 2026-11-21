@@ -143,7 +143,7 @@ def main() -> None:
             f"{s(e['class'])}, {num(e.get('amount_lakh'))}, {s(e['wf5_treatment'])}, {s(e['review_category'])}, {s(e.get('obr'))});"
         )
     out.append("")
-    out.append("-- OBR-10 / OBR-11 function-reclass carry-forward (WF-5 applies nothing)")
+    out.append("-- OBR-10 / OBR-11 / OBR-11B function-reclass, now APPLIED via ref.wf4_gl_function_override (V0028)")
     for e in cfg["function_reclass"]["entries"]:
         out.append(
             f"INSERT ref.wf5_function_reclass (obr, gl, company_code, short_text, from_function, to_function, "

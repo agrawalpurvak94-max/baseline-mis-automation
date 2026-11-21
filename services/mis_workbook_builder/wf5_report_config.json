@@ -279,17 +279,21 @@
   "status_values": ["PASS", "PASS_WITH_WARNINGS", "FAIL"],
 
   "function_reclass": {
-    "$comment": "OBR-10 / OBR-11, carried forward unchanged from the Google source. These only affect the SGNA/MANUFACTURING/RD function split, which WF-5 inherits from Current Month PL UNCHANGED; WF-5 applies nothing pending client confirmation.",
-    "applies_in": "WF-5 only (WF-4 unchanged)",
+    "$comment": "OBR-10 / OBR-11 / OBR-11B, now APPLIED (2026-11-20, ref.wf4_gl_function_override / V0028) -- no longer carried forward unused. These affect the SGNA/MANUFACTURING/RD function split written into Current Month PL by services/mis_workbook_builder/mis_wf4_workbook.py (GL_FUNCTION_OVERRIDE) and its matching SQL truth (mis.usp_wf4_build_facts). WF-5 inherits the fix automatically by reading WF-4 Current Month PL unchanged -- it does not recompute the split itself. Confirmed identical, GL-for-GL, in the client's own April/May/June/July/August 2026 leadership-presentation workbooks (docs/migration/wf4-wf5-function-reclass-obr10-obr11-fix.md). amount_lakh below is illustrative only (the real amount varies monthly, since it is a fraction of each month's own GL balance, not a fixed figure) -- the operational source of truth is ref.wf4_gl_function_override's move_fraction, not this amount.",
+    "applies_in": "WF-4 (authoritative, ref.wf4_gl_function_override) and WF-5 (inherited via Current Month PL)",
     "entries": [
       { "obr": "OBR-10", "gl": 6101510, "company_code": 1000, "short_text": "Clinical Trial Expns",
-        "rule": { "description": "SG&A allocation is manually zeroed and reclassified to R&D.", "from_function": "SGNA", "to_function": "RD" },
-        "observed_poc": { "period": "2026-07", "amount_lakh": 4.1921, "effect": "Utilities / SG&A -4.1921 L ; R&D +4.1921 L" },
-        "wf4_applies": false, "wf5_applies": false },
+        "rule": { "description": "The GL's entire normal SGNA-profit-centre amount is reclassified to R&D; Manufacturing is untouched. Client formula: Current month PL!F263=SUM(T:W)*0, H263=Z+SUM(T:W).", "from_function": "SGNA", "to_function": "RD" },
+        "observed_poc": { "period": "ALL (flat every month Apr-Aug 2026)", "amount_lakh": -14.4, "effect": "SG&A -14.40 L ; R&D +14.40 L, EVERY month (one-time April posting carried forward in cumulative YTD) -- supersedes the stale 4.1921 figure previously recorded here" },
+        "wf4_applies": true, "wf5_applies": true },
       { "obr": "OBR-11", "gl": 5501020, "company_code": 1000, "short_text": "Transport Expns",
-        "rule": { "description": "1510 / R&D amount is manually reclassified to SG&A.", "from_function": "RD", "to_function": "SGNA" },
-        "observed_poc": { "period": "2026-07", "amount_lakh": 0.4556, "effect": "R&D -0.4556 L ; SG&A +0.4556 L (approx)" },
-        "wf4_applies": false, "wf5_applies": false }
+        "rule": { "description": "The R&D profit-centre portion of this GL is reclassified to SG&A (paired with OBR-11B for the Manufacturing portion of the SAME GL/row). Client formula: Current month PL!F179=SUM(L:Z), G179=0, H179=0.", "from_function": "RD", "to_function": "SGNA" },
+        "observed_poc": { "period": "ALL (grows with monthly volume, confirmed Apr-Aug 2026)", "amount_lakh": -1.997, "effect": "R&D -1.997 L ; SG&A +1.997 L in August 2026 (varies by month) -- supersedes the stale fixed 0.4556 figure previously recorded here" },
+        "wf4_applies": true, "wf5_applies": true },
+      { "obr": "OBR-11B", "gl": 5501020, "company_code": 1000, "short_text": "Transport Expns",
+        "rule": { "description": "The Manufacturing profit-centre portion of the SAME GL/row as OBR-11 is ALSO reclassified to SG&A -- the client's own formula (F179=SUM(L:Z)) moves the whole GL, not just its R&D portion, which the original OBR-11 record missed.", "from_function": "MANUFACTURING", "to_function": "SGNA" },
+        "observed_poc": { "period": "ALL (confirmed Apr-Aug 2026)", "amount_lakh": -0.342, "effect": "Manufacturing -0.342 L ; SG&A +0.342 L in August 2026 (varies by month)" },
+        "wf4_applies": true, "wf5_applies": true }
     ]
   }
 }

@@ -100,6 +100,15 @@ FUNCTION_UNITS = {
 }
 RD_OVERRIDE_MAPPING = "R & D Expenses"
 
+# GL-level function-split overrides (client feedback 2026-11-20, OBR-10/OBR-11/OBR-11B): the client
+# hand-overrides the SGNA/Manufacturing/R&D split for these two specific GLs in their own "Current
+# month PL" sheet every month, confirmed identical in their own April/May/June/July/August 2026
+# leadership-presentation workbooks. The SQL truth (mis.usp_wf4_build_facts, ref.wf4_gl_function_
+# override / V0028) applies the SAME move, so the formula written here and its cached value agree
+# on real Excel recalculation. See docs/migration/wf4-wf5-function-reclass-obr10-obr11-fix.md.
+GL_SGNA_TO_RD_OVERRIDE = {6101510}    # OBR-10: SGNA moves entirely to R&D; Manufacturing untouched
+GL_FULL_TO_SGNA_OVERRIDE = {5501020}  # OBR-11/OBR-11B: Manufacturing AND R&D move entirely to SGNA
+
 # Every amount in Current Month PL / PL INR is INR LAKHS (Google's own convention, wf4_logic.py
 # line 21: "Amounts are INR lakhs (TB rupees / config.lakh_divisor)"; calc.wf4_fact's own columns
 # are *_lakh). The embedded RAW TB tab holds RAW, un-lakhed rupees (it IS the source, unchanged).
@@ -261,6 +270,9 @@ def _write_current_month_pl(wb, fmt, facts: list[dict], unit_order: list[str], r
             parts = [f"SUMIFS({_range(c)},{_range(RAW_TB_GL_COL)},{gl_cell})" for c in cols]
             return "+".join(parts)
 
+        is_gl_sgna_to_rd = is_opex and int(f["gl"]) in GL_SGNA_TO_RD_OVERRIDE
+        is_gl_full_to_sgna = is_opex and int(f["gl"]) in GL_FULL_TO_SGNA_OVERRIDE
+
         if not is_opex:
             ws.write_number(r0, 5, 0.0)
             ws.write_number(r0, 6, 0.0)
@@ -270,6 +282,17 @@ def _write_current_month_pl(wb, fmt, facts: list[dict], unit_order: list[str], r
             ws.write_number(r0, 6, 0.0)
             ws.write_formula(r0, 7, f"=({unit_sum_formula(mfg_cols + sgna_cols + rd_cols)})/{LAKH_DIVISOR}", fmt["money"],
                             round(f["sgna"] + f["manufacturing"] + f["rd"], 6))
+        elif is_gl_sgna_to_rd:
+            # OBR-10: SGNA moves entirely to R&D; Manufacturing untouched (client Current month PL!F=SUM(T:W)*0, H=Z+SUM(T:W))
+            ws.write_number(r0, 5, 0.0)
+            ws.write_formula(r0, 6, f"=({unit_sum_formula(mfg_cols)})/{LAKH_DIVISOR}", fmt["money"], round(f["manufacturing"], 6))
+            ws.write_formula(r0, 7, f"=({unit_sum_formula(rd_cols + sgna_cols)})/{LAKH_DIVISOR}", fmt["money"], round(f["rd"], 6))
+        elif is_gl_full_to_sgna:
+            # OBR-11/OBR-11B: Manufacturing AND R&D move entirely to SGNA (client Current month PL!F=SUM(L:Z), G=0, H=0)
+            ws.write_formula(r0, 5, f"=({unit_sum_formula(mfg_cols + sgna_cols + rd_cols)})/{LAKH_DIVISOR}", fmt["money"],
+                            round(f["sgna"] + f["manufacturing"] + f["rd"], 6))
+            ws.write_number(r0, 6, 0.0)
+            ws.write_number(r0, 7, 0.0)
         else:
             ws.write_formula(r0, 5, f"=({unit_sum_formula(sgna_cols)})/{LAKH_DIVISOR}", fmt["money"], round(f["sgna"], 6))
             ws.write_formula(r0, 6, f"=({unit_sum_formula(mfg_cols)})/{LAKH_DIVISOR}", fmt["money"], round(f["manufacturing"], 6))
