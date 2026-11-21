@@ -239,7 +239,8 @@ def write(wb, plan_: dict):
     inp = f(bg_color="#FFFF00", border=1, valign="top", num_format="#,##0.00")
     ws.hide_gridlines(2)
     ws.write_string(0, 0, "Manual Entries - Finance-controlled inputs", title)
-    ws.write_string(1, 0, f"Reporting period: {plan_.get('period') or ''}", note)
+    # `period_suffix` is only set by the Finance UI's downloadable template ("current month only"); the generated workbook leaves it empty.
+    ws.write_string(1, 0, f"Reporting period: {plan_.get('period') or ''}{plan_.get('period_suffix') or ''}", note)
     ws.write_string(2, 0, "Yellow cells are the ONLY cells to edit. Type this month's values here and every other sheet updates by formula. "
                           "Where the Load status says CARRIED FORWARD, the figure is last month's and needs confirming or overtyping.", note)
     for c, h in enumerate(("Input", "Reporting period", "Amount", "Unit", "Mandatory", "Explanation / business purpose", "Feeds (sheet / line)", "Load status", "Input key")):

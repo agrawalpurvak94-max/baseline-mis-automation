@@ -31,7 +31,41 @@ BEGIN
 END
 GO
 
+-- ---- ONE ACTIVE RUN / ONE CURRENT REPORT PER REPORTING PERIOD (2026-11-21) --------------------------
+-- The single rule, used by every caller: usp_wf6_open (the hard stop, below), the Finance UI / headless runner (pipeline._run) and the
+-- e2e driver (before any WF-4 pre-run or WF-0), so no path can create a second report behind the UI's back.
+--   RUNNING        another WF-6 master of the period started in the last 30 minutes and is still RUNNING (older RUNNING rows are
+--                  abandoned attempts and are ignored, the same 30-minute convention the application already uses)
+--   CURRENT_REPORT the period's NEWEST finished, published master (PASS/REVIEW, output_published = 1) has not been deleted or superseded
+--                  (ctl.run_supersession_run, V0027/R__25). If the newest one WAS superseded the period has no current report (every
+--                  older one predates it), so a replacement may run.
+-- Returns NULL when the period is free, else '<KIND>: <message>'.
+CREATE OR ALTER FUNCTION mis.fn_period_run_block (@reporting_period nvarchar(40), @self_run_id nvarchar(40))
+RETURNS nvarchar(400)
+AS
+BEGIN
+    DECLARE @r nvarchar(400) = NULL;
+    SELECT TOP (1) @r = N'RUNNING: another run for ' + @reporting_period + N' (' + w.run_id + N', started '
+                        + CONVERT(varchar(16), w.started_utc, 120) + N' UTC) is still in progress. Only one run per reporting period can be active.'
+      FROM calc.wf6_result w
+     WHERE w.reporting_period = @reporting_period AND w.status = 'RUNNING'
+       AND w.started_utc >= DATEADD(minute, -30, SYSUTCDATETIME())
+       AND (@self_run_id IS NULL OR w.run_id <> @self_run_id)
+     ORDER BY w.started_utc DESC;
+    IF @r IS NOT NULL RETURN @r;
+    SELECT TOP (1) @r = CASE WHEN EXISTS (SELECT 1 FROM ctl.run_supersession_run s WHERE s.run_id = w.run_id) THEN NULL
+                             ELSE N'CURRENT_REPORT: a report for ' + @reporting_period + N' already exists (' + w.run_id + N', '
+                                  + CONVERT(varchar(16), w.started_utc, 120) + N' UTC). Delete or supersede it first (a reason is required); nothing is erased.' END
+      FROM calc.wf6_result w
+     WHERE w.reporting_period = @reporting_period AND w.status IN ('PASS', 'REVIEW') AND w.output_published = 1
+       AND (@self_run_id IS NULL OR w.run_id <> @self_run_id)
+     ORDER BY w.started_utc DESC;
+    RETURN @r;
+END
+GO
+
 -- ---- open / idempotent-restart guard (same shape as every usp_wfN_open) -------------------------
+-- 2026-11-21: also the hard stop for one active run / one current report per reporting period (errors 50611-50613).
 CREATE OR ALTER PROCEDURE mis.usp_wf6_open
     @run_id           nvarchar(40),
     @reporting_period nvarchar(40),
@@ -50,6 +84,21 @@ BEGIN
         RETURN;
     END
 
+    -- one active run / one current report per period: serialised per period (application lock, released at COMMIT/ROLLBACK) so two
+    -- simultaneous opens cannot both pass the check, then refused by the rule above. A refusal rolls back and writes nothing.
+    BEGIN TRAN;
+    DECLARE @lock_res nvarchar(200) = N'mis_wf6_open:' + @reporting_period, @lock_rc int;
+    EXEC @lock_rc = sp_getapplock @Resource = @lock_res, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;
+    IF @lock_rc < 0
+        THROW 50613, N'mis.usp_wf6_open: could not take the per-period lock - another run for this reporting period is being opened. Try again.', 1;
+    DECLARE @block nvarchar(400) = mis.fn_period_run_block(@reporting_period, @run_id);
+    IF @block IS NOT NULL
+    BEGIN
+        DECLARE @block_msg nvarchar(500) = N'mis.usp_wf6_open: ' + @block;
+        IF LEFT(@block, 7) = N'RUNNING' THROW 50611, @block_msg, 1;
+        THROW 50612, @block_msg, 1;
+    END
+
     EXEC mis.usp_run_ensure_step @run_id = @run_id, @workflow_code = 'WF-6';
 
     DELETE calc.wf6_review     WHERE run_id = @run_id;
@@ -59,6 +108,7 @@ BEGIN
 
     INSERT calc.wf6_result (run_id, reporting_period, company_code, status)
     VALUES (@run_id, @reporting_period, @company_code, 'RUNNING');
+    COMMIT;
 
     SELECT run_id = @run_id, open_action = 'RUN', status = 'RUNNING';
 END

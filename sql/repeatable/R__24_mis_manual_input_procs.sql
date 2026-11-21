@@ -1,5 +1,5 @@
 -- R__24 (2026-11-20): Manual inputs from the workbook's Manual Entries tab. Tables: V0025 (ctl.manual_input_set / _value, immutable).
--- Error numbers 50930-50959 are reserved for this file. Nothing here updates or deletes a stored set.
+-- Error numbers 50930-50959 are reserved for this file (50937: an upload naming another month, added 2026-11-20). Nothing here updates or deletes a stored set.
 
 -- The inputs a run must have (blank is NOT allowed for these: enter 0 when there is none). Single source for load + WF-4.
 CREATE OR ALTER FUNCTION mis.fn_manual_required_keys ()
@@ -76,16 +76,44 @@ BEGIN
         THROW 50936, @m2, 1;
     END
 
+    -- CURRENT MONTH ONLY (2026-11-20): an upload for period P may carry only P's own Sales Register re-allocation. The key names the month it
+    -- reallocates (exports_realloc:<plant>:<YYYY-MM>); an earlier or later month in a P upload is refused, never silently accepted.
+    DECLARE @bad_month nvarchar(max) = (
+        SELECT STRING_AGG(input_key, N', ') FROM @v
+        WHERE input_key LIKE N'exports_realloc:%' AND RIGHT(input_key, 7) <> @reporting_period);
+    IF @bad_month IS NOT NULL
+    BEGIN
+        DECLARE @m3 nvarchar(2048) = N'mis.usp_manual_input_load: an upload carries only its own reporting month (' + @reporting_period
+                                   + N'); these entries name another month - refused: ' + @bad_month;
+        THROW 50937, @m3, 1;
+    END
+
+    -- The Sales Register history is NOT re-uploaded: each month's re-allocation was entered in that month and SQL keeps it. The new set
+    -- therefore inherits every EARLIER month's re-allocation from the latest earlier set (the same set carry-forward copies from), so
+    -- month-by-month history stays complete in every version of the period's set. Only entries for months BEFORE @reporting_period are
+    -- inherited, and never one this upload supplies itself (it cannot - the check above refuses it).
+    DECLARE @prev int = (SELECT TOP (1) set_id FROM ctl.manual_input_set WHERE reporting_period < @reporting_period ORDER BY reporting_period DESC, set_id DESC);
+    DECLARE @hist TABLE (input_key nvarchar(120) NOT NULL, amount decimal(19,6) NULL);
+    IF @prev IS NOT NULL
+        INSERT @hist (input_key, amount)
+        SELECT h.input_key, h.amount FROM ctl.manual_input_value h
+        WHERE h.set_id = @prev AND h.input_key LIKE N'exports_realloc:%' AND RIGHT(h.input_key, 7) < @reporting_period
+          AND NOT EXISTS (SELECT 1 FROM @v x WHERE x.input_key = h.input_key);
+
     -- a blank optional value is allowed (it means "not entered": the plant sheets show N/A)
+    DECLARE @uploaded int = (SELECT COUNT(*) FROM @v), @inherited int = (SELECT COUNT(*) FROM @hist);
     BEGIN TRAN;
     INSERT ctl.manual_input_set (reporting_period, source_file, source_sha256, value_count, loaded_by, identity_basis, origin)
-    VALUES (@reporting_period, @source_file, @source_sha256, (SELECT COUNT(*) FROM @v), @loaded_by, @identity_basis, @origin);
+    VALUES (@reporting_period, @source_file, @source_sha256, @uploaded + @inherited, @loaded_by, @identity_basis, @origin);
     DECLARE @set_id int = SCOPE_IDENTITY();
     INSERT ctl.manual_input_value (set_id, input_key, amount)
     SELECT @set_id, input_key, amount FROM @v;
+    INSERT ctl.manual_input_value (set_id, input_key, amount)
+    SELECT @set_id, input_key, amount FROM @hist;
     COMMIT;
 
-    SELECT set_id = @set_id, reporting_period = @reporting_period, value_count = (SELECT COUNT(*) FROM @v);
+    SELECT set_id = @set_id, reporting_period = @reporting_period, value_count = @uploaded + @inherited,
+           uploaded_count = @uploaded, history_count = @inherited;
 END
 GO
 

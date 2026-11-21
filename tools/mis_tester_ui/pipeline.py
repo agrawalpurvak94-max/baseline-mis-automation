@@ -238,6 +238,59 @@ def sql_rows(sql: str, params=()) -> list[dict]:
         conn.close()
 
 
+def sql_call(sql: str, params=()) -> list[dict]:
+    """Runs one statement that may WRITE (a stored procedure that records something), commits it, and returns any rows it
+    produced. One connection, one transaction: if the procedure throws, nothing is committed. Tests replace this function."""
+    conn = _sql_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, params)
+        rows = [dict(zip([d[0] for d in cur.description], r)) for r in cur.fetchall()] if cur.description else []
+        conn.commit()
+        return rows
+    finally:
+        conn.close()
+
+
+IDENTITY_BASIS = "WINDOWS_USER (local app, no authentication)"
+
+
+def actor() -> tuple[str, str]:
+    """(who, how we know). The pilot UI has no login, so the identity is the Windows user running it - recorded as exactly that.
+    No role, approval or segregation of duties exists in this application and none is implied by the name."""
+    import getpass
+    try:
+        who = getpass.getuser()
+    except Exception:  # noqa: BLE001
+        who = ""
+    return (who or "unknown"), IDENTITY_BASIS
+
+
+def n8n_running_count() -> int | None:
+    """How many n8n executions are running right now (None = could not be asked). Read-only; n8n is never changed."""
+    try:
+        req = urllib.request.Request(CFG["n8n_base"] + "/api/v1/executions?status=running&limit=20",
+                                     headers={"X-N8N-API-KEY": _read_secret(CFG["n8n_key_file"])})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            body = json.loads(r.read())
+        return len(body.get("data") or [])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def manual_period_state(period: str) -> dict | None:
+    """The period's current Manual Entries input set (what a run of that period would use), or None when it has none yet."""
+    rows = sql_rows("SELECT TOP (1) set_id, origin, carried_from, source_file, loaded_by, loaded_utc FROM ctl.manual_input_set "
+                    "WHERE reporting_period = ? ORDER BY set_id DESC", (period,))
+    return rows[0] if rows else None
+
+
+def manual_previous_period(period: str) -> str | None:
+    rows = sql_rows("SELECT TOP (1) reporting_period FROM ctl.manual_input_set WHERE reporting_period < ? "
+                    "ORDER BY reporting_period DESC, set_id DESC", (period,))
+    return rows[0]["reporting_period"] if rows else None
+
+
 _ALIASES: dict = {}
 
 
@@ -482,23 +535,15 @@ def new_job(mode: str, year: int, month: int, fx_rate: str = "") -> dict:
 def ensure_manual_set(job: dict) -> dict:
     """Make sure this run's reporting period HAS a Manual Entries input set, without an upload (2026-11-20 design change).
 
-    The customer does NOT send manual values in: the engine runs, they download the workbook and type this month's values into its
-    `Manual Entries` tab, whose live formulas update every dependent sheet. So the run creates the period's set itself -- reusing the
-    period's existing set, else carrying the previous month's values forward (clearly marked in the tab), else starting the required
-    inputs at 0 when there is no earlier month at all. Feeding the typed values back into SQL is the later revision phase.
+    Finance may have uploaded this month's Manual Entries already (the Manual Entries tab -> manual_store.save_upload); if so the period HAS
+    a set and it is simply reused. When nothing was uploaded the run creates the set itself -- carrying the previous month's values forward
+    (clearly marked in the tab), else starting the required inputs at 0 when there is no earlier month at all. Either way WF-4 calculates
+    from exactly the set recorded here.
     """
-    import getpass
     try:
-        conn = _sql_conn()
-        try:
-            cur = conn.cursor()
-            cur.execute("EXEC mis.usp_manual_input_ensure @reporting_period = ?, @loaded_by = ?, @identity_basis = ?",
-                        (job["period"], getpass.getuser() or "unknown", "WINDOWS_USER (local app, no authentication)"))
-            cols = [d[0] for d in cur.description]
-            row = dict(zip(cols, cur.fetchone()))
-            conn.commit()
-        finally:
-            conn.close()
+        who, basis = actor()
+        row = sql_call("EXEC mis.usp_manual_input_ensure @reporting_period = ?, @loaded_by = ?, @identity_basis = ?",
+                       (job["period"], who, basis))[0]
     except Exception as e:  # noqa: BLE001
         msg = " ".join(str(a) for a in e.args)
         hit = re.search(r"(mis\.usp_manual_input_ensure:[^\(\[]+)", msg)
@@ -522,6 +567,8 @@ def _finish_validation(job: dict) -> dict:
     job["fingerprint"] = sha256("|".join([job["mode"], job["period"]] + sorted(i["sha256"] for i in job["inputs"])).encode())
     if not v["errors"]:
         _usd_rate_plan(job)
+    if not v["errors"]:
+        _manual_entries_notes(job)
     ok = not v["errors"]
     if ok:
         # mis.usp_wf6_get_pl_inr_history uses the LATEST successful WF-4 run of each month (R__23), so every
@@ -538,6 +585,65 @@ def _finish_validation(job: dict) -> dict:
                         "Nothing was started.", "detail": ""}
     save_job(job)
     return job
+
+
+def attach_manual(job: dict, name: str, data: bytes | None) -> None:
+    """The optional 'Manual Entries' file of a submission (current reporting month only). CHECKED here with the other files - period must match
+    the submission's, keys and values valid, no future/earlier-month entries - and kept with the run's inputs (hashed). Nothing is written to
+    SQL until the run starts (manual_store.commit_job_upload). Problems become validation errors, so nothing is started."""
+    if not name or data is None:
+        return
+    import manual_store
+    v = job["validation"]
+    try:
+        res = manual_store.check_upload(job["period"], name, data, ignore_job=job["job_id"])
+    except Exception:  # noqa: BLE001
+        v["errors"].append("Manual Entries: the file could not be checked (SQL Server not reachable). Nothing was started.")
+        return
+    tag = lambda m: m if m.startswith("Manual Entries") else "Manual Entries: " + m   # noqa: E731
+    v["errors"].extend(tag(e) for e in res["errors"])
+    v["warnings"].extend(tag(w) for w in res["warnings"])
+    v["info"].extend(tag(i) for i in res["info"])
+    if res["ok"]:
+        _record_input(job, "manual", "Manual Entries", os.path.basename(name), data)
+        job["manual_upload"] = {"filename": os.path.basename(name), "sha256": res["sha256"], "values": sum(1 for x in res["values"] if x["amount"] is not None),
+                                "set_id": None}
+
+
+def _manual_entries_notes(job: dict) -> None:
+    """Tell Finance, BEFORE the run, which Manual Entries it will use for this month. An upload (or the client's seeded values) is an
+    information line; anything else is a WARNING that needs the same acknowledgement as any other warning on this page."""
+    v, period = job["validation"], job["period"]
+    mu = job.get("manual_upload")
+    if mu:                                           # a file was uploaded with this submission: it is saved when the run starts
+        v["info"].append(f"Manual Entries for {period}: the uploaded file '{mu['filename']}' ({mu['values']} entered value(s)) passed its checks "
+                         f"and will be saved as a new version when the run starts; the run calculates from it.")
+        return
+    try:
+        st = manual_period_state(period)
+        prev = None if st else manual_previous_period(period)
+    except Exception:  # noqa: BLE001
+        v["warnings"].append(f"The Manual Entries on file for {period} could not be checked (SQL not reachable). They are looked up again "
+                             f"when the run starts.")
+        return
+    origin = (st or {}).get("origin") or ""
+    if st and origin in ("UPLOAD", "SEEDED") or (st and not origin):
+        what = "uploaded" if origin == "UPLOAD" else "loaded"
+        job["manual"] = {"set_id": int(st["set_id"]), "origin": origin or None, "carried_from": None}
+        v["info"].append(f"Manual Entries for {period}: input set {st['set_id']} ({what} by {st['loaded_by']}, {str(st['loaded_utc'])[:16]} UTC, "
+                         f"{st['source_file']}) will be used.")
+    elif st:
+        job["manual"] = {"set_id": int(st["set_id"]), "origin": origin, "carried_from": st.get("carried_from")}
+        v["warnings"].append(
+            f"No Manual Entries have been uploaded for {period}. This run will use input set {st['set_id']}, "
+            + (f"which carries forward {st.get('carried_from')}'s values." if origin == "CARRIED_FORWARD" else "where every manual input is 0.")
+            + " If you have this month's completed Manual Entries, upload them on the Manual Entries tab first.")
+    else:
+        job["manual"] = {"set_id": None, "origin": "CARRIED_FORWARD" if prev else "EMPTY", "carried_from": prev}
+        v["warnings"].append(
+            f"No Manual Entries have been uploaded for {period}. "
+            + (f"This run will carry forward {prev}'s values." if prev else "There is no earlier month on file, so every manual input starts at 0.")
+            + " If you have this month's completed Manual Entries, upload them on the Manual Entries tab first.")
 
 
 def _check_duplicates(files: list[tuple[str, bytes | None]], errors: list[str]) -> None:
@@ -784,15 +890,56 @@ def can_start(job: dict, acknowledged: bool) -> str | None:
         return "This submission cannot be started (it is not in a validated, ready state)."
     if job["validation"]["warnings"] and not acknowledged:
         return "Please confirm you have reviewed the warnings before running."
-    for other in list_jobs(limit=10_000):
-        if other["job_id"] != job["job_id"] and other.get("fingerprint") == job["fingerprint"]:
+    jobs = list_jobs(limit=10_000)
+    for other in jobs:
+        if other["job_id"] == job["job_id"] or is_superseded(other):         # a superseded run no longer counts as "already done"
+            continue
+        if other.get("fingerprint") == job["fingerprint"]:
             if other["state"] == "running":
                 return "This exact submission (same mode, period and files) is already running."
             if other["state"] in ("completed", "review"):
                 return (f"This exact submission (same mode, period and files) already completed on "
                         f"{other['created_utc'][:10]} (submission {other['job_id'][:8]}). Its final workbook is "
                         f"available from that submission; it is not re-run automatically.")
+    # one ACTIVE run per reporting period: another submission for this period that is running, or the period's current report
+    for other in jobs:
+        if other["job_id"] != job["job_id"] and other["period"] == job["period"] and other["state"] == "running":
+            return (f"Another run for {job['period']} is already in progress (submission {other['job_id'][:8]}). "
+                    f"Only one run per reporting period can be active.")
+    cur = period_current_report(job["period"], jobs, exclude=job["job_id"])
+    if cur:
+        return (f"A report for {job['period']} already exists (submission {cur['job_id'][:8]}, "
+                f"{cur['created_utc'][:10]}). To produce a corrected one, first delete or supersede that run in Recent "
+                f"submissions (a reason is required), then run again. Nothing is deleted - the earlier run stays on record.")
     return None
+
+
+def period_block(period: str) -> str | None:
+    """The database's own answer to 'may a run for this reporting period start now?' (mis.fn_period_run_block, R__19): None = yes, else a
+    message for the Finance user. FAILS CLOSED: if SQL cannot be asked, the run does not start."""
+    try:
+        rows = sql_rows("SELECT mis.fn_period_run_block(?, NULL) AS b", (period,))
+    except Exception:  # noqa: BLE001
+        return "SQL Server could not be asked whether another run for this reporting period exists, so nothing was started."
+    msg = (rows[0]["b"] if rows else None)
+    return None if not msg else msg.split(": ", 1)[-1]
+
+
+def is_superseded(job: dict) -> bool:
+    """True once Finance has deleted/superseded this submission (run_lifecycle.supersede). Its original record is untouched."""
+    return bool(job.get("supersession"))
+
+
+def period_current_report(period: str, jobs: list[dict] | None = None, exclude: str | None = None) -> dict | None:
+    """The period's CURRENT report: the newest submission of that period that finished with a published workbook (completed/review),
+    provided it has not been deleted or superseded. If the newest finished submission WAS superseded the period has no current report
+    (every older one predates it). None when the period has no finished submission."""
+    jobs = list_jobs(limit=10_000) if jobs is None else jobs
+    done = [j for j in jobs if j["period"] == period and j["state"] in ("completed", "review") and j["job_id"] != exclude]
+    if not done:
+        return None
+    newest = max(done, key=lambda j: j.get("created_utc", ""))
+    return None if is_superseded(newest) else newest
 
 
 def start(job_id: str, acknowledged: bool) -> str | None:
@@ -821,9 +968,27 @@ def start(job_id: str, acknowledged: bool) -> str | None:
         job["state"] = "running"
         job["started_utc"] = utcnow()
         job["acknowledged_warnings"] = bool(acknowledged)
+        _link_replacement(job, "STARTED")
         save_job(job)
     threading.Thread(target=_run, args=(job_id,), daemon=True).start()
     return None
+
+
+def _link_replacement(job: dict, stage: str) -> None:
+    """A replacement run is linked to the submission it replaces, in SQL (append-only) as well as in its own record. Best effort: a
+    failure to record the link never stops or fails the run - it is logged, and job['replaces'] still carries it."""
+    orig = job.get("replaces")
+    if not orig:
+        return
+    try:
+        who, _ = actor()
+        sql_call("EXEC mis.usp_run_replacement_link @original_job_id = ?, @replacement_job_id = ?, @stage = ?, "
+                 "@replacement_state = ?, @replacement_master_run_id = ?, @actor = ?",
+                 (orig, job["job_id"], stage, job.get("state") if stage == "FINISHED" else None,
+                  (job.get("lineage") or {}).get("master_run_id") if stage == "FINISHED" else None, who))
+    except Exception as e:  # noqa: BLE001
+        log(job, f"WARNING: the link to the replaced run {orig[:8]} could not be recorded in SQL ({type(e).__name__}); "
+                 f"this submission's own record still names it.")
 
 
 def active_job_id() -> str | None:
@@ -1043,6 +1208,12 @@ def _run(job_id: str) -> None:
     stop = threading.Event()
     restore_rate = None
     try:
+        # FIRST, before anything is created, changed or run: one active run / one current report per reporting period. This is the shared
+        # execution path of the UI AND the headless runner (which calls _run directly, bypassing start()/can_start), so the rule cannot be
+        # sidestepped there. SQL (mis.usp_wf6_open) enforces the same rule again as the hard stop for any other caller.
+        blocked = period_block(job["period"])
+        if blocked:
+            raise PhaseError("prepare", blocked, "")
         # the rate is set for THIS run only and restored afterwards, so one month's rate never leaks into the next run
         plan = job.get("usd_rate_plan") or {}
         before = current_usd_rate()
@@ -1075,6 +1246,12 @@ def _run(job_id: str) -> None:
         set_stage(job, "prepare", "done", f"{input_name} placed in the MIS input folder; the File Service's SHA-256 "
                                           f"matches ({p['sha256'][:16]}...).")
 
+        if job.get("manual_upload"):                 # the Manual Entries file checked with this submission becomes the period's newest version
+            import manual_store
+            mu = manual_store.commit_job_upload(job)
+            save_job(job)
+            log(job, f"Manual Entries for {job['period']}: '{mu['filename']}' " + (f"is already stored as input set {mu['set_id']}; reused."
+                if mu.get("reused") else f"saved as new input set {mu['set_id']} ({mu.get('history_count', 0)} earlier-month Sales Register entries kept from SQL)."))
         mi = ensure_manual_set(job)
         if mi.get("origin") == "CARRIED_FORWARD":
             log(job, f"Manual Entries for {job['period']}: input set {mi['set_id']}, values carried forward from "
@@ -1156,6 +1333,7 @@ def _run(job_id: str) -> None:
             except Exception as e:  # noqa: BLE001
                 log(job, f"WARNING: could not restore the USD rate to {restore_rate}: {e}")
         job["finished_utc"] = utcnow()
+        _link_replacement(job, "FINISHED")
         save_job(job)
         with _LOCK:
             _ACTIVE["job_id"] = None

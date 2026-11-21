@@ -17,6 +17,7 @@ published files). Never expose it on a network.
 Supersedes the single-form 'MIS Pipeline Tester' of 2026-11-05 (rollback copy:
 test-output/rollback/ui-dual-mode-20261114T193522/). Start it with:  python app.py
 """
+import io
 import os
 import threading
 import time
@@ -27,6 +28,7 @@ from flask import Flask, abort, redirect, render_template, request, send_file, u
 
 import manual_store
 import pipeline
+import run_lifecycle
 
 MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
                "August", "September", "October", "November", "December"]
@@ -53,24 +55,83 @@ def _period_form():
     return year, month, fx_rate, errors
 
 
-def _upload(field):
+# the stored-input role behind each upload field, per mode (used only to REUSE a replaced run's files)
+_FIELD_ROLE = {"direct": {"raw_tb_file": "raw_tb", "budget_file": "budget", "manual_file": "manual"},
+               "fullsap": {"fbl3n_file": "fbl3n", "ke5z_file": "ke5z", "sap_tb_file": "raw-tb", "budget_file": "budget", "manual_file": "manual"}}
+
+
+def _upload(field, reuse=None):
     f = request.files.get(field)
-    if not f or not f.filename:
-        return "", None
-    return os.path.basename(f.filename), f.read()
+    if f and f.filename:
+        return os.path.basename(f.filename), f.read()
+    if reuse and field in reuse:
+        return reuse[field]
+    return "", None
 
 
-def _home(tab="direct", errors=None, status=200):
+def _reusable_inputs(orig, mode):
+    """{field: (original_name, bytes)} of the files of the run being replaced, for the SAME mode only. Read-only: the originals stay."""
+    if not orig or orig.get("mode") != mode:
+        return {}
+    by_role = {i["role"]: i for i in orig.get("inputs", [])}
+    out = {}
+    for field, role in _FIELD_ROLE[mode].items():
+        i = by_role.get(role)
+        if i and os.path.exists(i.get("stored_path", "")):
+            with open(i["stored_path"], "rb") as fh:
+                out[field] = (i["original_name"], fh.read())
+    return out
+
+
+def _replaces_ctx(job_id):
+    """The banner data for 'you are preparing a replacement for run X', or None (not a superseded run / unknown)."""
+    if not job_id:
+        return None
+    orig = pipeline.load_job(job_id) if len(job_id) == 32 else None
+    if not orig or not pipeline.is_superseded(orig):
+        return None
+    sup = orig["supersession"]
+    return {"job_id": job_id, "short": job_id[:8], "period": orig["period"], "mode": orig["mode"], "mode_label": orig["mode_label"],
+            "action_label": sup.get("action_label"), "reason": sup.get("reason"), "actor": sup.get("actor"),
+            "when": str(sup.get("action_utc"))[:16].replace("T", " ")}
+
+
+def _done_notice(job_id):
+    """The confirmation shown after a run was deleted/superseded."""
+    j = pipeline.load_job(job_id) if job_id and len(job_id) == 32 else None
+    if not j or not pipeline.is_superseded(j):
+        return None
+    sup = j["supersession"]
+    try:
+        active = run_lifecycle.history_exclusion_active()
+    except Exception:  # noqa: BLE001
+        active = None
+    return {"short": job_id[:8], "period": j["period"], "label": sup.get("action_label"), "history_active": active}
+
+
+def _home(tab="direct", errors=None, status=200, form=None, replaces=None, done=None):
+    jobs = pipeline.list_jobs()
+    if form is None:
+        form = request.form if request.method == "POST" else {}
     return render_template("index.html", tab=tab, months=list(enumerate(MONTH_NAMES, start=1)),
                            current_year=datetime.now().year, errors=errors or [],
-                           jobs=pipeline.list_jobs(), active=pipeline.active_job_id(),
-                           form=request.form if request.method == "POST" else {}), status
+                           jobs=jobs, active=pipeline.active_job_id(), form=form,
+                           lifecycle=run_lifecycle.annotate(jobs), replaces=replaces, done=_done_notice(done)), status
 
 
 @app.route("/", methods=["GET"])
 def home():
     tab = request.args.get("tab", "direct")
-    return _home(tab if tab in pipeline.MODES else "direct")
+    replaces = _replaces_ctx(request.args.get("replaces"))
+    if replaces and tab not in pipeline.MODES:
+        tab = replaces["mode"]
+    if tab not in pipeline.MODES:
+        tab = "direct"
+    form = None
+    if replaces:                                    # preselect the replaced run's month; the files are asked for again (or reused)
+        y, m = replaces["period"].split("-")
+        form = {"year": int(y), "month": int(m)}
+    return _home(tab, form=form, replaces=replaces, done=request.args.get("done"))
 
 
 @app.route("/validate/<mode>", methods=["POST"])
@@ -80,12 +141,24 @@ def validate(mode):
     year, month, fx_rate, errors = _period_form()
     if errors:
         return _home(mode, errors, 400)
+    period = f"{year:04d}-{month:02d}"
+    replaces_id = (request.form.get("replaces") or "").strip() or None
+    orig = None
+    if replaces_id:
+        problem = run_lifecycle.replacement_problem(replaces_id, period)
+        if problem:
+            return _home(mode, [problem], 400, replaces=_replaces_ctx(replaces_id))
+        orig = pipeline.load_job(replaces_id)
+    reuse = _reusable_inputs(orig, mode) if (orig and request.form.get("reuse_inputs") == "1") else None
     job = pipeline.new_job(mode, year, month, fx_rate)
+    if replaces_id:
+        job["replaces"] = replaces_id                  # linked to the run it replaces, in this record and (at start) in SQL
+    pipeline.attach_manual(job, *_upload("manual_file", reuse))        # optional; checked with the other files, saved when the run starts
     if mode == "direct":
-        job = pipeline.validate_direct(job, _upload("raw_tb_file"), _upload("budget_file"))
+        job = pipeline.validate_direct(job, _upload("raw_tb_file", reuse), _upload("budget_file", reuse))
     else:
-        job = pipeline.validate_fullsap(job, _upload("fbl3n_file"), _upload("ke5z_file"),
-                                        _upload("sap_tb_file"), _upload("budget_file"))
+        job = pipeline.validate_fullsap(job, _upload("fbl3n_file", reuse), _upload("ke5z_file", reuse),
+                                        _upload("sap_tb_file", reuse), _upload("budget_file", reuse))
     return redirect(url_for("review", job_id=job["job_id"]))
 
 
@@ -135,6 +208,9 @@ def api_job(job_id):
 def download(job_id):
     job = pipeline.load_job(job_id)
     res = (job or {}).get("result") or {}
+    if job and pipeline.is_superseded(job):
+        return ("This run was " + job["supersession"].get("action_label", "superseded").lower() + " and its workbook is no longer offered "
+                "for download. The file and the run record are kept for audit.", 410)
     if not job or job["state"] not in ("completed", "review") or not res.get("final_path") \
             or not os.path.exists(res["final_path"]):
         abort(404)
@@ -157,12 +233,38 @@ def short(v, n=16):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-# Manual Entries (2026-11-20): read-only view of the accepted input sets. Values are entered in the workbook and uploaded with the run.
+# Manual Entries (2026-11-20): the optional 'Manual Entries' file field of both run forms (checked with the other files, saved when the run
+# starts -- pipeline.attach_manual / manual_store.commit_job_upload), the template download beside it, and the read-only view of what is saved.
 # ----------------------------------------------------------------------------------------------------------------------
 def _latest_period():
     from datetime import date
     t = date.today()
     return f"{t.year:04d}-{t.month:02d}"
+
+
+def _manual_period_arg():
+    """(period or None, errors) from the month/year the template is requested for."""
+    year = request.values.get("year", type=int)
+    month = request.values.get("month", type=int)
+    if not year or year < 2020 or year > 2035 or not month or month < 1 or month > 12:
+        return None, ["Please choose the reporting month and year first, then download the Manual Entries template."]
+    return f"{year:04d}-{month:02d}", []
+
+
+@app.route("/manual/template", methods=["GET"])
+def manual_template_download():
+    period, errors = _manual_period_arg()
+    if errors:
+        return _home("direct", errors, 400, form=request.args)
+    try:
+        name, data = manual_store.template(period)
+    except manual_store.ManualError as e:
+        return _home("direct", [str(e)], 400, form=request.args)
+    except Exception:  # noqa: BLE001 - e.g. SQL not reachable: say so plainly
+        return _home("direct", ["The template could not be prepared (SQL Server could not be reached). Nothing was changed."], 503,
+                     form=request.args)
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/manual", methods=["GET"])
@@ -177,6 +279,23 @@ def manual_period(period):
     except manual_store.ManualError as e:
         return render_template("manual.html", period=period, view=None, sets=[], errors=[str(e)]), 400
     return render_template("manual.html", period=period, view=view, sets=manual_store.sets(period), errors=[])
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Delete / supersede a run (2026-11-20): Finance-controlled, soft, with a mandatory reason. See run_lifecycle.py.
+# ----------------------------------------------------------------------------------------------------------------------
+@app.route("/supersede/<job_id>", methods=["POST"])
+def supersede(job_id):
+    job = pipeline.load_job(job_id) if len(job_id) == 32 else None
+    if not job:
+        abort(404)
+    try:
+        rec = run_lifecycle.supersede(job_id, request.form.get("action"), request.form.get("reason"), request.form.get("confirm") == "1")
+    except run_lifecycle.LifecycleError as e:
+        return _home(job["mode"] if job["mode"] in pipeline.MODES else "direct", [str(e)], 409)
+    if rec["action"] == "SUPERSEDED":                              # straight on to the replacement for the same month
+        return redirect(url_for("home", tab=job["mode"], replaces=job_id, done=job_id))
+    return redirect(url_for("home", tab=job["mode"], done=job_id))
 
 
 if __name__ == "__main__":

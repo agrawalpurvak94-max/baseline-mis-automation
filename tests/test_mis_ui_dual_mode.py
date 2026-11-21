@@ -263,6 +263,10 @@ def env(run_dir, monkeypatch):
     monkeypatch.setattr(pipeline, "sap_header_aliases", lambda: SAP_ALIASES)
     # offline: the run asks SQL to carry this month's Manual Entries forward; its own tests cover the real procedure
     monkeypatch.setattr(pipeline, "ensure_manual_set", lambda job: {"set_id": 999, "origin": "CARRIED_FORWARD", "carried_from": "2026-06"})
+    # offline: validation tells Finance which Manual Entries the run will use (a SQL lookup); no upload on file, 2026-06 is the previous month
+    monkeypatch.setattr(pipeline, "manual_period_state", lambda period: None)
+    monkeypatch.setattr(pipeline, "manual_previous_period", lambda period: "2026-06")
+    monkeypatch.setattr(pipeline, "period_block", lambda period: None)          # the one-run-per-period rule has its own tests (test_mis_run_supersede.py)
     pipeline._ACTIVE["job_id"] = None
     yield base
     pipeline._ACTIVE["job_id"] = None

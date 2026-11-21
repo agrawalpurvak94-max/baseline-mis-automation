@@ -114,6 +114,12 @@ def main():
         raise SystemExit(f"require_budget must be 0 or 1, got {require_budget!r}")
     os.makedirs(out_dir, exist_ok=True)
 
+    # ---- Step 0 (2026-11-21): one active run / one current report per reporting period. Checked BEFORE the WF-4 pre-run, because a WF-4 run
+    # that passes becomes the month's history source even if the WF-6 master is then refused. mis.usp_wf6_open enforces the same rule again.
+    guard = sql_query("SELECT mis.fn_period_run_block(?, NULL) AS b", (period,))
+    if guard and guard["b"]:
+        raise SystemExit("period guard: " + guard["b"])
+
     # ---- Step 1: WF-4 standalone live, to get a FRESH validated output for this exact month ----
     # --require-budget 0: the real monthly RAW TB exports have no "Budget 26-27" tab (CLAUDE.md
     # Defect-004, disclosed) -- mis_wf4_live.py defaults to requiring one ("1") if not told

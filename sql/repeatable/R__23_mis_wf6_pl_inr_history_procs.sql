@@ -34,6 +34,7 @@ BEGIN
           FROM calc.wf4_result r
          WHERE r.reporting_period BETWEEN @fy_start_period AND @through_period
            AND r.status IN ('PASS', 'PASS_WITH_WARNINGS')
+           AND NOT EXISTS (SELECT 1 FROM ctl.run_supersession_run sup WHERE sup.run_id = r.run_id)   -- a deleted/superseded run (R__25) is no longer history
     )
     SELECT rr.reporting_period, rr.run_id, rr.status, rr.content_audit_passed,
            p.line_key, p.actual_lakh, p.budget_lakh
@@ -128,6 +129,7 @@ BEGIN
           FROM calc.wf2_result r
          WHERE r.reporting_period BETWEEN @fy_start_period AND @through_period
            AND r.status IN ('PASS', 'WARN')
+           AND NOT EXISTS (SELECT 1 FROM ctl.run_supersession_run sup WHERE sup.run_id = r.run_id)   -- a deleted/superseded run (R__25) is no longer history
     )
     SELECT rr.reporting_period, rr.run_id,
            mis_format = op.mis_format,
@@ -166,6 +168,7 @@ BEGIN
           FROM calc.wf2_result r
          WHERE r.reporting_period BETWEEN @fy_start_period AND @through_period
            AND r.status IN ('PASS', 'WARN')
+           AND NOT EXISTS (SELECT 1 FROM ctl.run_supersession_run sup WHERE sup.run_id = r.run_id)   -- a deleted/superseded run (R__25) is no longer history
            AND r.reporting_period LIKE '[0-9][0-9][0-9][0-9]-[0-9][0-9]'   -- real periods only (test labels such as 2026-07B are not months)
     )
     SELECT rr.reporting_period, l.gl, balance = l.company_total
@@ -198,6 +201,7 @@ BEGIN
           FROM calc.wf4_result r
          WHERE r.reporting_period BETWEEN @fy_start_period AND @through_period
            AND r.status IN ('PASS', 'PASS_WITH_WARNINGS')
+           AND NOT EXISTS (SELECT 1 FROM ctl.run_supersession_run sup WHERE sup.run_id = r.run_id)   -- a deleted/superseded run (R__25) is no longer history
            AND r.reporting_period LIKE '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
     )
     SELECT rr.reporting_period, fu.profit_centre, f.op_main, f.op_mapping,

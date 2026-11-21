@@ -7,6 +7,16 @@
   <h1>{{ job.mode_label }} &mdash; {{ job.period }}</h1>
   <div class="flow">{{ job.sequence }}</div>
 
+  {% if job.supersession %}
+    <div class="box warn"><strong>This run was {{ job.supersession.action_label|lower }}</strong> by {{ job.supersession.actor }} on
+      {{ job.supersession.action_utc|string|truncate(16, True, '')|replace('T', ' ') }} UTC. Reason: {{ job.supersession.reason }}<br>
+      It is <strong>not</strong> the current report for {{ job.period }}. Nothing was erased: this record, the input files and the SQL run
+      records are kept for audit, and its workbook is no longer offered for download.</div>
+  {% endif %}
+  {% if job.replaces %}
+    <div class="hint">This run is a replacement for run <span class="mono">{{ job.replaces[:8] }}</span>.</div>
+  {% endif %}
+
   {% if job.state == 'running' %}
     <div class="box info"><strong>Running.</strong> This page updates itself every few seconds; you can leave it open.
       Each stage below shows the actual state recorded by the system.</div>
@@ -24,7 +34,7 @@
       <br>No final MIS workbook is offered for this run.</div>
   {% endif %}
 
-  {% if job.state in ('completed', 'review') %}
+  {% if job.state in ('completed', 'review') and not job.supersession %}
     <div class="box info"><strong>This is a technical result, not a financial approval.</strong>
       Business validation recorded by the system: <strong>{{ 'Yes' if r.business_validated else 'No' }}</strong>.
       Finance review and sign-off of the figures is still required.</div>

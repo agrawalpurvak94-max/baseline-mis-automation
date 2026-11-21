@@ -1,19 +1,19 @@
 {% extends "base.html" %}
 {% block title %}Medreich MIS - Run{% endblock %}
-{% macro period_fields() %}
+{% macro period_fields(month_default=None, id_prefix='') %}
   <div class="row">
     <div>
-      <label for="month">Reporting month</label>
-      <select id="month" name="month" required>
+      <label for="{{ id_prefix }}month">Reporting month</label>
+      <select id="{{ id_prefix }}month" name="month" required>
         <option value="">-- choose --</option>
         {% for num, name in months %}
-          <option value="{{ num }}" {% if form.get('month')|string == num|string %}selected{% endif %}>{{ name }}</option>
+          <option value="{{ num }}" {% if (form.get('month') or month_default)|string == num|string %}selected{% endif %}>{{ name }}</option>
         {% endfor %}
       </select>
     </div>
     <div>
-      <label for="year">Year</label>
-      <input type="number" id="year" name="year" value="{{ form.get('year') or current_year }}" min="2020" max="2035" required>
+      <label for="{{ id_prefix }}year">Year</label>
+      <input type="number" id="{{ id_prefix }}year" name="year" value="{{ form.get('year') or current_year }}" min="2020" max="2035" required>
     </div>
   </div>
 {% endmacro %}
@@ -25,13 +25,57 @@
 {% endmacro %}
 {% macro file_field(name, title, hint, required=True) %}
   <label for="{{ name }}">{{ title }}{% if not required %} <span class="hint">(see note)</span>{% endif %}</label>
-  <input type="file" id="{{ name }}" name="{{ name }}" accept=".xlsx" {% if required %}required{% endif %}>
+  <input type="file" id="{{ name }}" name="{{ name }}" accept=".xlsx" {% if required and not replaces %}required{% endif %}>
   <div class="hint">{{ hint }}</div>
 {% endmacro %}
+{% macro manual_field() %}
+  <label for="manual_file">Manual Entries <span class="hint">(optional - current reporting month only)</span>
+    <a href="#" onclick="return dlManualTemplate(this)" style="float:right; font-weight:600; font-size:13px">Download Manual Entries template</a></label>
+  <input type="file" id="manual_file" name="manual_file" accept=".xlsx">
+  <div class="hint">This month's Manual Entries only &mdash; earlier months are already saved and are never asked for again. Download the template for the
+    month chosen above, fill its yellow cells, and attach it here. It is checked with the other files and saved when the run starts. If you attach
+    nothing, the run carries last month's values forward and asks you to confirm them.</div>
+{% endmacro %}
+{% macro replacement_fields() %}
+  {% if replaces %}
+    <input type="hidden" name="replaces" value="{{ replaces.job_id }}">
+    {% if replaces.mode == tab %}
+      <label style="font-weight:normal"><input type="checkbox" name="reuse_inputs" value="1" checked>
+        Use the same file(s) as the run being replaced (any file you choose below is used instead).</label>
+    {% else %}
+      <div class="hint">The run being replaced used a different processing mode, so its files cannot be reused here; please upload them again.</div>
+    {% endif %}
+  {% endif %}
+{% endmacro %}
+{% block head %}
+<style>
+  details.sup { margin-top:6px; }
+  details.sup form { margin-top:6px; padding:10px; background:#f6f8fa; border:1px solid var(--line); border-radius:6px; min-width:260px; }
+  details.sup label { margin:8px 0 4px; font-weight:600; } details.sup label.inline { font-weight:normal; display:block; margin:4px 0; }
+  details.sup textarea { width:100%; min-height:54px; padding:7px; border:1px solid #c7d1dc; border-radius:6px; font:inherit; font-size:13px; }
+  details.sup button { background:var(--bad); padding:8px 14px; font-size:13px; margin-top:8px; }
+  tr.gone td { color:var(--muted); }
+  tr.gone td.act, tr.gone td.res { color:inherit; }
+</style>
+{% endblock %}
 {% block body %}
 {% if active %}
   <div class="box info">A MIS run is in progress. <a href="/status/{{ active }}">View its progress</a>. A new run can be
     validated now but can only start once that one has finished.</div>
+{% endif %}
+{% if done %}
+  <div class="box ok"><strong>Run {{ done.short }} ({{ done.period }}) was {{ done.label|lower }}.</strong> Nothing was erased: the run, its input
+    files, its workbook and its SQL records are all kept, and it can no longer be mistaken for the current report.
+    {% if done.history_active is sameas false %}
+      <br><strong>Note:</strong> the reviewed SQL change that also removes a superseded run from later months' PL INR history has not been
+      applied yet, so this run's stored figures can still appear there until it is.
+    {% endif %}
+  </div>
+{% endif %}
+{% if replaces %}
+  <div class="box info"><strong>Replacement run for {{ replaces.period }}.</strong> Run {{ replaces.short }} was {{ replaces.action_label|lower }} by
+    {{ replaces.actor }} on {{ replaces.when }} (reason: {{ replaces.reason }}). The run you start now is recorded as its replacement.
+    If the Manual Entries need correcting, attach the corrected Manual Entries file below.</div>
 {% endif %}
 
 <nav class="tabs">
@@ -49,10 +93,12 @@
     <div class="flow">SAP exports &rarr; WF-0.1 &rarr; WF-0.2 (RAW TB build &amp; reconciliation) &rarr; WF-1 &hellip; WF-6 &rarr; final MIS workbook</div>
     <form action="/validate/fullsap" method="post" enctype="multipart/form-data" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Checking files...';">
       {{ period_fields() }}
+      {{ replacement_fields() }}
       {{ file_field("fbl3n_file", "1. FBL3N export", "SAP FBL3N line-item export for the month (one worksheet, with a 'G/L Acct' column).") }}
       {{ file_field("ke5z_file", "2. KE5Z export", "SAP KE5Z profit-centre export for the month (one worksheet, with an 'Account' column).") }}
       {{ file_field("sap_tb_file", "3. SAP trial balance", "The month's trial balance, columns A to M (Nature ... Difference), header on row 5. No plant columns needed; the system adds them.") }}
       {{ file_field("budget_file", "4. Budget", "A workbook with the 'Budget 26-27' sheet (or a single budget sheet).") }}
+      {{ manual_field() }}
       {{ fx_field() }}
       <div style="margin-top:22px"><button type="submit">Check files</button></div>
       <div class="hint" style="margin-top:8px">Nothing is processed yet. You will see the check results and confirm before the MIS runs.</div>
@@ -64,8 +110,10 @@
     <div class="flow">Your RAW TB &rarr; WF-1 &hellip; WF-6 &rarr; final MIS workbook</div>
     <form action="/validate/direct" method="post" enctype="multipart/form-data" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Checking files...';">
       {{ period_fields() }}
+      {{ replacement_fields() }}
       {{ file_field("raw_tb_file", "1. RAW TB", "The month's RAW TB workbook (header on row 5, plant columns 1410 ... 1510 in N to AB).") }}
       {{ file_field("budget_file", "2. Budget", "A workbook with the 'Budget 26-27' sheet. Not needed only if your RAW TB file already contains its own 'Budget 26-27' sheet.", required=False) }}
+      {{ manual_field() }}
       {{ fx_field() }}
       <div style="margin-top:22px"><button type="submit">Check files</button></div>
       <div class="hint" style="margin-top:8px">Nothing is processed yet. You will see the check results and confirm before the MIS runs.</div>
@@ -79,15 +127,41 @@
   <table>
     <tr><th>Submitted (UTC)</th><th>Mode</th><th>Period</th><th>Result</th><th></th></tr>
     {% for j in jobs %}
-    <tr>
+    {% set lc = lifecycle.get(j.job_id) or {} %}
+    <tr class="{{ 'gone' if j.supersession }}">
       <td>{{ j.created_utc[:16].replace('T', ' ') }}</td>
       <td>{{ j.mode_label }}</td>
       <td>{{ j.period }}</td>
-      <td>{% include "_state_pill.html" %}</td>
-      <td><a href="/status/{{ j.job_id }}">Open</a></td>
+      <td class="res">{% if lc.label %}<span class="pill {{ lc.tone }}">{{ lc.label }}</span> {% endif %}{% include "_state_pill.html" %}
+        {% if lc.note %}<div class="hint">{{ lc.note }}</div>{% endif %}
+        {% if j.replaces %}<div class="hint">Replaces run {{ j.replaces[:8] }}</div>{% endif %}</td>
+      <td class="act"><a href="/status/{{ j.job_id }}">Open</a>
+        {% if lc.can_supersede %}
+        <details class="sup">
+          <summary>Delete / supersede&hellip;</summary>
+          <form action="/supersede/{{ j.job_id }}" method="post">
+            <div class="hint">The run is not erased: its record, files and SQL history stay. It stops being the report for {{ j.period }}.</div>
+            <label class="inline"><input type="radio" name="action" value="SUPERSEDED" checked> Supersede &mdash; I will run {{ j.period }} again</label>
+            <label class="inline"><input type="radio" name="action" value="DELETED"> Delete &mdash; no replacement</label>
+            <label for="reason-{{ j.job_id }}">Reason (required)</label>
+            <textarea id="reason-{{ j.job_id }}" name="reason" required minlength="5" maxlength="1000" placeholder="Why is this run being removed?"></textarea>
+            <label class="inline"><input type="checkbox" name="confirm" value="1" required> I confirm this run should no longer be the report for {{ j.period }}.</label>
+            <button type="submit">Confirm</button>
+          </form>
+        </details>
+        {% endif %}
+      </td>
     </tr>
     {% endfor %}
   </table>
 </div>
 {% endif %}
+<script>
+function dlManualTemplate(a) {
+  var f = a.closest('form'), m = f.querySelector('[name=month]').value, y = f.querySelector('[name=year]').value;
+  if (!m || !y) { alert('Choose the reporting month and year first, then download the template.'); return false; }
+  window.location = '/manual/template?year=' + encodeURIComponent(y) + '&month=' + encodeURIComponent(m);
+  return false;
+}
+</script>
 {% endblock %}
