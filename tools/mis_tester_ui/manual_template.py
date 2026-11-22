@@ -54,11 +54,19 @@ def template_name(period: str) -> str:
     return f"Manual_Entries_Template_{period}.xlsx"
 
 
-def build(period: str, rows: list[dict], usd_rate=None) -> bytes:
+def build(period: str, rows: list[dict], usd_rate=None, budget_usd_rate=None) -> bytes:
     """The template workbook for `period` (YYYY-MM). `rows` are the values to show, as SQL's mis.usp_manual_input_values returns them
-    ({input_key, amount, set_id, origin, carried_from, source_file, loaded_by, loaded_utc}), already re-dated to `period`; [] = blank."""
+    ({input_key, amount, set_id, origin, carried_from, source_file, loaded_by, loaded_utc}), already re-dated to `period`; [] = blank.
+    `budget_usd_rate` (V0030, 2026-11-21): the FIXED Budget-side rate, separate from `usd_rate` (that month's Actual rate) --
+    client feedback PL USD item 1. Defaults to reading ref.parameter directly (pipeline.budget_usd_rate()) since it is a single,
+    server-side fixed assumption, not something each caller needs to supply."""
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period or ""):
         raise ValueError("period must be YYYY-MM")
+    if budget_usd_rate in (None, ""):
+        try:
+            budget_usd_rate = pipeline.budget_usd_rate()
+        except Exception:  # noqa: BLE001 - SQL unreachable: leave it blank (shown as N/A), never a guess
+            budget_usd_rate = None
     with open(_CONFIG, encoding="utf-8") as f:
         cfg = json.load(f)
     wf4p = {
@@ -68,6 +76,7 @@ def build(period: str, rows: list[dict], usd_rate=None) -> bytes:
         "pl_inr_fiscal_year_periods": [period],                      # CURRENT MONTH ONLY: no earlier or later month rows
         "pl_usd_rate_history": {period: usd_rate} if usd_rate not in (None, "") else {},
         "pl_usd_current_rate": usd_rate if usd_rate not in (None, "") else None,
+        "pl_usd_budget_rate": float(budget_usd_rate) if budget_usd_rate not in (None, "") else None,
         "manual_entries": [{**r, "reporting_period": period} for r in rows],
     }
     plan = me.plan(wf4p, plant.LABELS)

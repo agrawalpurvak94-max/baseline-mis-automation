@@ -144,6 +144,7 @@ def forward_hidden_columns(kc: int, with_source_block: bool) -> list[int]:
         if 3 * q > kc:
             cols += [q_bud(q), q_act(q)]
     cols += list(range(AJ_COL, AR_COL + 1))
+    cols.append(AU_COL)        # client feedback (2026-11-20): AU is an internal reconciliation check, not required on screen
     return sorted(set(cols))
 
 
@@ -154,6 +155,11 @@ def hide_forward_columns(ws, kc: int, with_source_block: bool):
     else:                                         # plain worksheet (no customer profile registered)
         for c in cols:
             ws.set_column(c, c, None, None, {"hidden": True})
+
+
+def _ay_int_fmt(wb):
+    # Client feedback (2026-11-20), PL USD item 14: hide decimals in column AY ("Variance YTD") for presentation.
+    return wb.add_format({"num_format": "#,##0"})
 
 
 def _hdr_fmt(ws, wb, r0, c):
@@ -219,6 +225,11 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
         ld, r = defs[key], row_of[key]
         rt, label = ld["row_type"], ld["label"]
         ws.write_string(r - 1, 0 if (rt == "SECTION_HEADER" or key in A_LABEL_KEYS) else B_COL, label)
+        if key in A_LABEL_KEYS:
+            # Client feedback (2026-11-20): column A is ~0-width in the reference, so these totals' labels were
+            # invisible (rows 74/78/82 reported as "text missing"). Duplicate the label into column B, which is the
+            # one visible label column every other line already uses.
+            ws.write_string(r - 1, B_COL, label)
         if rt == "SECTION_HEADER":
             continue
         cur_res = res.get(key) or {}
@@ -315,6 +326,12 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
             for k in elapsed:
                 V[(r, m_act(k))] = 0.0
                 ws.write_number(r - 1, m_act(k), 0.0)
+        elif manual_only and kc == 0:
+            # April (kc=0) has no earlier month, so the YTD figure IS the April actual -- not a split, an identity.
+            put(r, m_act(0), f"={L(AT_COL)}{r}", V[(r, AT_COL)])
+            ws.write_comment(r - 1, B_COL, "Manual YTD entry from 'Manual Entries'. Shown here because the run month is "
+                             "April (YTD = the month itself); from May onward this cell is left blank (not invented) and "
+                             "the AU check column carries the unsplit YTD amount instead.", {"width": 300, "height": 90})
         elif manual_only and kc >= 0:
             ws.write_comment(r - 1, B_COL, "Manual YTD entry from 'Manual Entries'. The source has no monthly split, so the "
                              "monthly cells are left blank (not invented); the AU check column shows this unsplit YTD amount.",
@@ -376,6 +393,15 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
                      "monthly split (manual lines) or a month marked N/A -- left visible on purpose.", {"width": 300, "height": 90})
 
     hide_forward_columns(ws, kc, with_source_block=True)
+    # Client feedback (2026-11-20): "delete" rows 77/79/81 (blank spacers around PBT/PAT/Net PAT). A physical row
+    # delete would renumber every row below and every cross-sheet reference keyed off ROW_MAP (PL USD's usd_row()
+    # offset, BS PL Format, the Mapping pivot) -- that is a layout change needing its own sign-off, not a quick patch.
+    # Hiding gives the client the same visual result (no blank line) without moving a single formula reference.
+    if hasattr(type(ws), "force_hidden_rows"):
+        ws.force_hidden_rows((76, 78, 80))    # rows 77, 79, 81 (0-indexed)
+    else:                                      # plain worksheet (no customer profile registered)
+        for r0 in (76, 78, 80):
+            ws.set_row(r0, None, None, {"hidden": True})
     out = {"row_of": row_of, "inr_value": V, "at_source": at_source, "act_col": lambda p: L(m_act(month_k(p))),
            "rate_cell": lambda p: None}
     # ---------------- PL USD ----------------
@@ -412,6 +438,18 @@ def _write_usd(wb, wf4p, defs, order, row_of, VI, elapsed, kc, periods, manual_r
             V[(1, m_act(k))] = float(ref[1] or 0)
             rates[k] = float(ref[1] or 0) or None
             ws.write_formula(0, m_act(k), f"={ref[0]}", wb.add_format({"num_format": "0.00"}), float(ref[1] or 0))
+    # Client feedback PL USD item 1 (2026-11-20): "the foreign current rate [column C] will be separate, please
+    # don't link with the same actual exchange rate". ONE fixed rate for the whole fiscal year, written at C1
+    # (directly above the April Budget column, unused at row 1 until now) -- confirmed fixed (not monthly) across
+    # all 6 real client workbooks April-September 2026 (=PL INR/85*100 in every month's own Budget column).
+    budget_rate_ref = manual_refs.get("budget_rate")
+    budget_rate = None
+    if budget_rate_ref:
+        budget_rate = float(budget_rate_ref[1] or 0) or None
+        ws.write_formula(0, m_bud(0), f"={budget_rate_ref[0]}", wb.add_format({"num_format": "0.00"}),
+                         float(budget_rate_ref[1] or 0))
+        ws.write_comment(0, m_bud(0), "Budget-side USD rate, FIXED for the whole fiscal year -- separate from the "
+                         "monthly Actual rate on this row. Client feedback PL USD item 1.", {"width": 260, "height": 70})
     qcur = kc // 3
 
     def conv(c_inr, r, k, kind):
@@ -419,6 +457,14 @@ def _write_usd(wb, wf4p, defs, order, row_of, VI, elapsed, kc, periods, manual_r
         rv = rates.get(k)
         iv = VI.get((r, c_inr))
         val = (iv / rv * 100) if (_is_num(iv) and rv) else "N/A"
+        return f"=IFERROR({P}{L(c_inr)}{r}/{rate}*100,\"N/A\")", val
+
+    def conv_budget(c_inr, r):
+        """Budget-column conversion at the ONE fixed Budget rate (C1), never that month's own Actual rate -- client
+        feedback PL USD item 1."""
+        rate = f"${L(m_bud(0))}$1"
+        iv = VI.get((r, c_inr))
+        val = (iv / budget_rate * 100) if (_is_num(iv) and budget_rate) else "N/A"
         return f"=IFERROR({P}{L(c_inr)}{r}/{rate}*100,\"N/A\")", val
 
     for key in order:
@@ -434,16 +480,54 @@ def _write_usd(wb, wf4p, defs, order, row_of, VI, elapsed, kc, periods, manual_r
         if rt == "SECTION_HEADER":
             continue
         pct = re.fullmatch(r"pct\(.*\)", (ld.get("formula") or "").strip()) is not None
+        # Budget stays an independent per-month conversion at that month's own rate (unchanged; client feedback only
+        # asked to change the Actual side). Actual: prior months are frozen history (independent conversion); the
+        # CURRENT month and the YTD (AT) are now computed together (client feedback #2, 2026-11-20): AT = that
+        # month's INR YTD divided by the forex rate, and the current month's Actual is the balancing figure
+        # (AT - sum of the already-converted earlier months) -- the SAME balancing convention PL INR already uses,
+        # just applied one column over, instead of independently re-converting each month and summing them.
         for k in elapsed:
-            for cfun in (m_bud, m_act):
-                c = cfun(k)
-                if pct:
-                    V[(r, c)] = VI.get((r, c))
-                    ws.write_formula(u - 1, c, f"={P}{L(c)}{r}", None, VI.get((r, c)) if _is_num(VI.get((r, c))) else 0)
-                elif (r, c) in VI:
-                    f_, val = conv(c, r, k, "m")
-                    V[(r, c)] = val
-                    ws.write_formula(u - 1, c, f_, None, val if _is_num(val) else "N/A")
+            c = m_bud(k)
+            if pct:
+                V[(r, c)] = VI.get((r, c))
+                ws.write_formula(u - 1, c, f"={P}{L(c)}{r}", None, VI.get((r, c)) if _is_num(VI.get((r, c))) else 0)
+            elif (r, c) in VI:
+                f_, val = conv_budget(c, r)
+                V[(r, c)] = val
+                ws.write_formula(u - 1, c, f_, None, val if _is_num(val) else "N/A")
+        for k in elapsed:
+            if k == kc:
+                continue
+            c = m_act(k)
+            if pct:
+                V[(r, c)] = VI.get((r, c))
+                ws.write_formula(u - 1, c, f"={P}{L(c)}{r}", None, VI.get((r, c)) if _is_num(VI.get((r, c))) else 0)
+            elif (r, c) in VI:
+                f_, val = conv(c, r, k, "m")
+                V[(r, c)] = val
+                ws.write_formula(u - 1, c, f_, None, val if _is_num(val) else "N/A")
+        if not pct and (r, AT_COL) in VI:
+            rv = rates.get(kc)
+            iv = VI.get((r, AT_COL))
+            at_val = iv / rv * 100 if (_is_num(iv) and rv) else "N/A"
+            ws.write_formula(u - 1, AT_COL, f"=IFERROR({P}{L(AT_COL)}{r}/${L(m_act(kc))}$1*100,\"N/A\")", None,
+                              at_val if _is_num(at_val) else "N/A")
+            V[(r, AT_COL)] = at_val
+            prior = [f"{L(m_act(j))}{u}" for j in range(kc)]
+            if kc == 0:
+                ac_val = at_val
+                ws.write_formula(u - 1, m_act(0), f"={L(AT_COL)}{u}", None, ac_val if _is_num(ac_val) else "N/A")
+            else:
+                pv = [V.get((r, m_act(j))) for j in range(kc)]
+                ok_ = _is_num(at_val) and all(_is_num(x) for x in pv)
+                ac_val = at_val - sum(pv) if ok_ else "N/A"
+                ws.write_formula(u - 1, m_act(kc), f"=IF(COUNT({','.join(prior)})={kc},{L(AT_COL)}{u}-SUM({','.join(prior)}),\"N/A\")",
+                                  None, ac_val if _is_num(ac_val) else "N/A")
+            V[(r, m_act(kc))] = ac_val
+        elif pct and (r, m_act(kc)) not in V:
+            c = m_act(kc)
+            V[(r, c)] = VI.get((r, c))
+            ws.write_formula(u - 1, c, f"={P}{L(c)}{r}", None, VI.get((r, c)) if _is_num(VI.get((r, c))) else 0)
         for q in range(4):
             for src_f, cfun in ((q_bud, q_bud), (q_act, q_act)):
                 c = cfun(q)
@@ -459,37 +543,41 @@ def _write_usd(wb, wf4p, defs, order, row_of, VI, elapsed, kc, periods, manual_r
                 val = "N/A" if any(not _is_num(x) for x in vals) else sum(vals)
                 V[(r, c)] = val
                 ws.write_formula(u - 1, c, f"=IF(COUNT({refs})<{len(ks)},\"N/A\",SUM({refs}))", None, val if _is_num(val) else "N/A")
-        for c, mc in ((AS_COL, m_bud), (AT_COL, m_act)):
-            if (r, c) not in VI:
-                continue
+        # AT_COL (YTD Actual) is now written above, together with the current month's balancing figure, for every
+        # non-pct row (client feedback #2) -- only AS_COL (Budget YTD, unchanged: sum of the elapsed months) and the
+        # pct-row AT_COL passthrough are still handled here.
+        if (r, AT_COL) in VI and pct:
+            ws.write_formula(u - 1, AT_COL, f"={P}{L(AT_COL)}{r}", None, VI[(r, AT_COL)] if _is_num(VI[(r, AT_COL)]) else 0)
+            V[(r, AT_COL)] = VI[(r, AT_COL)]
+        if (r, AS_COL) in VI:
+            c, mc = AS_COL, m_bud
             if pct:
                 ws.write_formula(u - 1, c, f"={P}{L(c)}{r}", None, VI[(r, c)] if _is_num(VI[(r, c)]) else 0)
-                continue
-            have = [k for k in elapsed if (r, mc(k)) in V]
-            if len(have) == len(elapsed):
+                V[(r, c)] = VI[(r, c)]
+            else:
                 refs = ",".join(f"{L(mc(k))}{u}" for k in elapsed)
-                vals = [V[(r, mc(k))] for k in elapsed]
+                vals = [V.get((r, mc(k))) for k in elapsed]
                 val = "N/A" if any(not _is_num(x) for x in vals) else sum(vals)
                 ws.write_formula(u - 1, c, f"=IF(COUNT({refs})<{len(elapsed)},\"N/A\",SUM({refs}))", None, val if _is_num(val) else "N/A")
-            else:                                  # manual-only line: no monthly split -> convert the YTD at the current month's rate
-                rv = rates.get(kc)
-                iv = VI.get((r, c))
-                val = iv / rv * 100 if (_is_num(iv) and rv) else "N/A"
-                ws.write_formula(u - 1, c, f"=IFERROR({P}{L(c)}{r}/${L(m_act(kc))}$1*100,\"N/A\")", None, val if _is_num(val) else "N/A")
-            V[(r, c)] = val
+                V[(r, c)] = val
         if not pct:
             a_s, a_t = V.get((r, AS_COL)), V.get((r, AT_COL))
             ok = _is_num(a_s) and _is_num(a_t)
-            ws.write_formula(u - 1, AS_COL + 3, f"=IFERROR({L(AS_COL)}{u}-{L(AT_COL)}{u},\"N/A\")", None, a_s - a_t if ok else "N/A")
+            # Client feedback #12 (2026-11-20), resolving the standing open question this comment used to raise:
+            # "AV" (MTD Gap) is the CURRENT month's Budget less Actual (columns C/D for an April run), not YTD less YTD.
+            cb, ca = V.get((r, m_bud(kc))), V.get((r, m_act(kc)))
+            mtd_ok = _is_num(cb) and _is_num(ca)
+            ws.write_formula(u - 1, AS_COL + 3, f"=IFERROR({L(m_bud(kc))}{u}-{L(m_act(kc))}{u},\"N/A\")", None,
+                              cb - ca if mtd_ok else "N/A")
             qb, qa = V.get((r, q_bud(qcur))), V.get((r, q_act(qcur)))
             if (r, q_bud(qcur)) in V and (r, q_act(qcur)) in V:
                 ws.write_formula(u - 1, AS_COL + 5, f"=IFERROR({L(q_bud(qcur))}{u}-{L(q_act(qcur))}{u},\"N/A\")", None,
                                  qb - qa if (_is_num(qb) and _is_num(qa)) else "N/A")
             else:
                 ws.write_string(u - 1, AS_COL + 5, "N/A")
-            ws.write_formula(u - 1, AS_COL + 6, f"=IFERROR({L(AT_COL)}{u}-{L(AS_COL)}{u},\"N/A\")", None, a_t - a_s if ok else "N/A")
+            ws.write_formula(u - 1, AS_COL + 6, f"=IFERROR({L(AT_COL)}{u}-{L(AS_COL)}{u},\"N/A\")", _ay_int_fmt(wb),
+                             a_t - a_s if ok else "N/A")
     hide_forward_columns(ws, kc, with_source_block=False)
-    ws.write_comment(2, AS_COL + 3, "As in the customer's sheet: Budget YTD less Actual YTD (Budget - Actual). The label says "
-                     "MTD but the reference formula (=AS-AT) is computed on the YTD columns -- confirm the intended meaning.",
-                     {"width": 300, "height": 90})
+    ws.write_comment(2, AS_COL + 3, "Client feedback (2026-11-20): MTD Gap is the CURRENT month's Budget less Actual "
+                     "(for an April run, columns C and D), not YTD less YTD.", {"width": 300, "height": 90})
     return lambda p: f"'{PL_USD_SHEET}'!${L(m_act(month_k(p)))}$1"

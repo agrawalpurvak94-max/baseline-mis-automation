@@ -191,13 +191,21 @@ def _write_budget(wb, fmt, budget_rows: list[dict], budget_cells: list[dict] | N
     that sheet pasted back, nothing derived: same positions, same labels, same figures. Numbers are written as numbers, the
     rest as text. budget_rows is then ignored (it carried no labels at all)."""
     ws = wb.add_worksheet(BUDGET_SHEET)
+    # Client feedback (2026-11-20): "do same as our budget file -- all amount decimal to be hidden" -- the client's
+    # own budget workbook carries whole-number amounts; use the integer accounting format here, not the 4dp one
+    # every other sheet's SUMIFS-driven money cells use.
+    money_fmt = fmt.get("money_int") or fmt["money"]
     if budget_cells:
         for cell in budget_cells:
             r0, c0, v = int(cell["r"]) - 1, int(cell["c"]) - 1, cell["v"]
+            s = str(v).strip() if v is not None else ""
             try:
-                ws.write_number(r0, c0, float(v), fmt["money"])
+                # The uploaded cell may carry thousands separators ("1,234.56") -- strip them before the numeric
+                # parse so a formatted number does not fall through to write_string as raw, uncleaned text (client
+                # feedback: "all line are not coming properly").
+                ws.write_number(r0, c0, float(s.replace(",", "")), money_fmt)
             except (TypeError, ValueError):
-                ws.write_string(r0, c0, str(v))
+                ws.write_string(r0, c0, s)
         ws.freeze_panes(BUDGET_HEADER_ROW, 0)
         return ws
     fmtprofile.apply_standard_columns(ws, label_col_idx=1, spacer_col_idx=0,
@@ -212,10 +220,11 @@ def _write_budget(wb, fmt, budget_rows: list[dict], budget_cells: list[dict] | N
         for i, v in enumerate(r.get("values") or []):
             if v is None or v == "":
                 continue
+            s = str(v).strip()
             try:
-                ws.write_number(row0, 2 + i, float(v), fmt["money"])
+                ws.write_number(row0, 2 + i, float(s.replace(",", "")), money_fmt)
             except (TypeError, ValueError):
-                ws.write_string(row0, 2 + i, str(v))
+                ws.write_string(row0, 2 + i, s)
     ws.freeze_panes(BUDGET_HEADER_ROW, 0)
     return ws
 

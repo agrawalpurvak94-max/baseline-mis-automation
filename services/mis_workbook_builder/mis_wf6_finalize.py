@@ -305,6 +305,9 @@ def build(payload: dict) -> bytes:
     usd_rate_history = None
     if current_usd_rate:
         usd_rate_history = _reshape_usd_rate_history(_parse(payload.get("wf4_pl_usd_rate_history") or "[]"))
+    # PL USD Budget-side rate (V0030, 2026-11-21): SEPARATE from current_usd_rate above -- client feedback
+    # PL USD item 1, "don't link with the same actual exchange rate". Fixed for the fiscal year, not monthly.
+    budget_usd_rate = payload.get("wf4_pl_usd_budget_rate")
 
     bs_monthly_history = _reshape_bs_history(_parse(payload.get("wf4_bs_history") or "[]"))
 
@@ -346,6 +349,7 @@ def build(payload: dict) -> bytes:
             "pl_inr_current_period": current_period,
             "pl_usd_rate_history": usd_rate_history,
             "pl_usd_current_rate": float(current_usd_rate) if current_usd_rate else None,
+            "pl_usd_budget_rate": float(budget_usd_rate) if budget_usd_rate else None,
             "bs_monthly_history": bs_monthly_history,
             "gl_history": gl_history,
             "plant_exp_history": _parse(payload.get("wf4_plant_exp_history") or "[]"),

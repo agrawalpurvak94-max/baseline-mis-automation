@@ -54,6 +54,7 @@ class StyledSheet:
         self._cache: dict = {}
         self._need: dict = {}
         self._force_hidden: set = set()
+        self._force_hidden_rows: set = set()
         self.hdr_row = prof.get("hdr_row")
         self.data_row = prof.get("data_row")
         if prof.get("kind") == "tabular" and prof.get("sheet") in WRITER_ANCHORS:
@@ -87,6 +88,13 @@ class StyledSheet:
         `finalize`, so it also wins over a width widened to fit data."""
         self._force_hidden.update(int(c) for c in cols0)
 
+    def force_hidden_rows(self, rows0):
+        """Hide these 0-indexed rows in the finished sheet (client feedback 2026-11-20: PL INR rows 77/79/81 asked to be
+        'deleted' -- a physical delete would renumber every row below and every cross-sheet/ROW_MAP reference, so these
+        blank spacer rows are hidden instead, giving the same visual result without moving a single formula). Applied
+        last, in `finalize`, like `force_hidden` for columns."""
+        self._force_hidden_rows.update(int(r) for r in rows0)
+
     def set_row(self, *a, **k):
         return None
 
@@ -113,15 +121,23 @@ class StyledSheet:
                 sid = None
         return sid
 
-    def _format(self, r: int, c: int, orig):
+    def _format(self, r: int, c: int, orig, no_fill: bool = False):
         sid = self._style(r, c)
         if sid is None:
             return orig
         yellow = str(getattr(orig, "bg_color", "") or "").upper().lstrip("#") == YELLOW
-        key = (sid, yellow)
+        key = (sid, yellow, no_fill)
         if key not in self._cache:
             st = dict(self.prof["styles"][sid])
-            if yellow:
+            if no_fill:
+                # Client feedback (2026-11-20, Mapping tab only -- opt-in via profile prop "no_fill_blanks"): a cell
+                # nothing was ever written to should not carry the reference's fill colour (e.g. Mapping!C1:E1/C2:E2 --
+                # genuinely blank, coloured only because the reference workbook happens to colour that grid position).
+                # NOT applied by default: PL INR/PL USD deliberately keep a SOLID fill on blank Actuals cells too (the
+                # round-5 "patchy grey" fix), so this stays sheet-specific, never a blanket change.
+                st.pop("bg_color", None)
+                st.pop("pattern", None)
+            elif yellow:
                 st["bg_color"], st["pattern"] = "#" + YELLOW, 1
             elif str(st.get("bg_color", "")).upper().lstrip("#") == YELLOW:
                 # Yellow is THIS workbook's manual-input marker (see Manual Entries). The reference also paints some
@@ -183,10 +199,11 @@ class StyledSheet:
     def finalize(self):
         pf = self.prof
         if pf["kind"] == "aligned":
+            no_fill_blanks = bool(pf["props"].get("no_fill_blanks"))
             for key, sid in pf["cells"].items():
                 r, c = (int(x) - 1 for x in key.split(","))
                 if (r, c) not in self._written:
-                    self.ws.write_blank(r, c, None, self._format(r, c, None))
+                    self.ws.write_blank(r, c, None, self._format(r, c, None, no_fill=no_fill_blanks))
         widths = pf["props"]["colw"]
         for c, n in self._need.items():
             base = float(widths.get(str(c + 1), widths.get(c + 1, 8.43)))
@@ -195,6 +212,8 @@ class StyledSheet:
         for c in sorted(self._force_hidden):
             w = max(float(widths.get(str(c + 1), widths.get(c + 1, 8.43))), self._need.get(c, 0))
             self.ws.set_column(c, c, max(w - _PAD, 0), None, {"hidden": True})
+        for r in sorted(self._force_hidden_rows):
+            self.ws.set_row(r, None, None, {"hidden": True})
 
 
 class StyledWorkbook(xlsxwriter.Workbook):

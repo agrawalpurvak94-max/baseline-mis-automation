@@ -319,6 +319,13 @@ def current_usd_rate():
     return rows[0]["param_value"] if rows else None
 
 
+def budget_usd_rate():
+    """PL USD's Budget-side rate (V0030, 2026-11-21) -- FIXED for the whole fiscal year, separate from
+    current_usd_rate() above. Client feedback PL USD item 1."""
+    rows = sql_rows("SELECT param_value FROM ref.parameter WHERE param_name = 'pl_usd_budget_rate'")
+    return rows[0]["param_value"] if rows else None
+
+
 def _same_rate(a, b) -> bool:
     try:
         return a is not None and b is not None and abs(float(a) - float(b)) < 1e-9

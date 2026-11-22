@@ -157,6 +157,19 @@ def plan(wf4p: dict, plants: list | None = None) -> dict:
     r += 1
     rows.append({"r": r, "kind": "section", "text": "B. Monthly exchange rates (INR per USD) - used by PL USD and BS PL Format"})
     r += 1
+    # PL USD Budget-side rate (V0030, 2026-11-21): ONE value for the whole fiscal year, SEPARATE from the monthly
+    # Actual rates below -- client feedback PL USD item 1, "don't link with the same actual exchange rate". Confirmed
+    # fixed (not monthly) across all 6 real client workbooks April-September 2026: =PL INR/85*100 in every month's
+    # Budget column. Stored centrally (ref.parameter 'pl_usd_budget_rate'), same convention as every other POC constant.
+    budget_rate_addr = f"'{SHEET}'!$C${r}"
+    budget_rate_val = wf4p.get("pl_usd_budget_rate")
+    refs["budget_rate"] = (budget_rate_addr, float(budget_rate_val) if budget_rate_val not in (None, "") else None)
+    rows.append({"r": r, "kind": "input", "item": "Budget USD rate (fixed for the fiscal year)", "period": "FY 2026-27",
+                 "amount": float(budget_rate_val) if budget_rate_val not in (None, "") else None,
+                 "status": "Fixed for the fiscal year (ref.parameter) - separate from the monthly Actual rate below", "unit": "INR per USD", "mand": "Yes",
+                 "purpose": "Converts every month's Budget INR amount to USD ('000) at ONE fixed rate for the whole year, never that month's own Actual rate. A blank rate shows N/A on PL USD, never a guess.",
+                 "feeds": "PL USD row 1, column C - every Budget column", "key": "budget_rate"})
+    r += 1
     for p in periods:
         addr = f"'{SHEET}'!$C${r}"
         v = rates.get(p)

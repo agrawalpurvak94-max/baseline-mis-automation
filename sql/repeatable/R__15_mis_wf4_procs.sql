@@ -182,13 +182,20 @@ BEGIN
         THROW 50447, N'mis.usp_wf4_build_facts: the BS_PL_WORKBOOK reference version is missing - apply V0011/R__09 first.', 1;
 
     -- operational classification: PL lines only (WF-4's own scope, matching the executed Google WF-4)
+    -- ad-hoc fallback (V0029, 2026-11-21): same convention as WF-2's usp_wf2_classify -- a GL that
+    -- post-dates the frozen BS_PL_WORKBOOK source file falls back to ref.gl_classification_override
+    -- rather than being silently dropped from every section (its contribution was invisibly 0 before,
+    -- which happened to be correct for GL 5501990's net-0 balance, but is not something to rely on).
     SELECT l.gl, l.row_no, l.company_total,
-           op.main_grouping AS op_main, op.grouping_name AS op_mapping
+           ISNULL(op.main_grouping, ov.main_grouping) AS op_main,
+           ISNULL(op.grouping_name, ov.grouping_name) AS op_mapping
     INTO #classified
     FROM calc.wf4_line l
     LEFT JOIN ref.pl_bs_mapping op
       ON op.version_id = @v_bspl AND op.source_authority = 'BS_PL_WORKBOOK'
      AND op.side = 'PL' AND op.cocd = @company_code AND op.gl = l.gl
+    LEFT JOIN ref.gl_classification_override ov
+      ON ov.company_code = @company_code AND ov.gl = l.gl
     WHERE l.run_id = @run_id AND l.gl_class = 'PL';
 
     INSERT ctl.finding (run_id, workflow_code, step_code, seq, code, severity, source,

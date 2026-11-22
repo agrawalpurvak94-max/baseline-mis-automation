@@ -252,9 +252,13 @@ class TestFutureColumnsHidden:
 
     @pytest.mark.parametrize("sheet", ["PL INR ", "PL USD"])
     def test_ytd_columns_and_particulars_are_never_hidden(self, sheet):
+        # AU (the internal "YTD less months" check column) is deliberately hidden now -- client feedback (2026-11-20,
+        # PL INR item 2: "AU column not required"). A has never been visible (near-zero width in the reference); B,
+        # AS, AT stay visible.
         for period in ("2026-04", "2026-07"):
             h = _hidden_cols(period, sheet)
-            assert not ({0, 1, 44, 45, 46} & h)          # A spacer, B Particulars, AS Budget YTD, AT Actuals YTD, AU check
+            assert not ({0, 1, 44, 45} & h)              # A spacer, B Particulars, AS Budget YTD, AT Actuals YTD
+            assert 46 in h                                # AU check -- now hidden on purpose
 
     def test_pl_inr_hides_the_source_block_of_later_months_only(self):
         h = _hidden_cols("2026-07", "PL INR ")

@@ -57,7 +57,7 @@ def _payload(current="2026-07", hist_missing=(), n_budget_rows=110):
             "poc_hardcodes": {k: v for k, v in CFG["poc_hardcodes"].items() if isinstance(v, dict)}, "facts": [],
             "budget_rows": budget_rows, "pl_inr_monthly_history": hist, "pl_inr_fiscal_year_periods": periods,
             "pl_inr_current_period": current, "pl_usd_rate_history": {"2026-04": 87, "2026-05": 89, "2026-06": 93},
-            "pl_usd_current_rate": 93, "unit_order": []}
+            "pl_usd_current_rate": 93, "pl_usd_budget_rate": 85, "unit_order": []}
 
 
 def _build(p):
@@ -174,6 +174,21 @@ class TestManualLinesAndSubtotals:
 
 
 class TestPlUsd:
+    def test_budget_column_converts_at_the_fixed_budget_rate_not_the_monthly_actual_rate(self, jul):
+        """Client feedback PL USD item 1 (2026-11-20): "the foreign current rate [column C] will be separate, please
+        don't link with the same actual exchange rate" -- confirmed by reading the client's own real Budget-column
+        formulas (=PL INR/85*100, identical April through September 2026): the Budget side uses ONE fixed rate for
+        the whole fiscal year, never that month's own Actual rate."""
+        f, v, _, plan = jul
+        ws, wv = f["PL USD"], v["PL USD"]
+        assert ws["C1"].value == f"={plan['refs']['budget_rate'][0]}" and wv["C1"].value == 85
+        r = st.ROW_MAP["cogs_direct"]
+        assert ws[f"C{r}"].value == f"=IFERROR('PL INR '!C{r}/$C$1*100,\"N/A\")"
+        # the Budget conversion must NOT reference that month's own Actual-rate cell (D1 for April/kc=0)
+        assert "$D$1" not in ws[f"C{r}"].value
+        inr_budget = v["PL INR "][f"C{r}"].value
+        assert wv[f"C{r}"].value == pytest.approx(inr_budget / 85 * 100)
+
     def test_usd_converts_with_the_per_month_rate_fed_from_manual_entries(self, jul):
         f, v, _, plan = jul
         ws, wv = f["PL USD"], v["PL USD"]
@@ -206,7 +221,12 @@ class TestPlUsd:
         _, v, _, _ = jul
         r = st.ROW_MAP["cogs_direct"]
         wv = v["PL USD"]
-        assert wv[f"AV{r}"].value == pytest.approx(wv[f"AS{r}"].value - wv[f"AT{r}"].value)      # Budget - Actual
+        # Client feedback (2026-11-20, PL USD item 12): AV ("MTD Gap") is the CURRENT month's Budget less Actual, not
+        # YTD less YTD (what it computed before).
+        kc = st.month_k(_payload()["pl_inr_current_period"])
+        cb = st.L(st.m_bud(kc))
+        ca = st.L(st.m_act(kc))
+        assert wv[f"AV{r}"].value == pytest.approx(wv[f"{cb}{r}"].value - wv[f"{ca}{r}"].value)
         assert wv[f"AY{r}"].value == pytest.approx(wv[f"AT{r}"].value - wv[f"AS{r}"].value)
 
 

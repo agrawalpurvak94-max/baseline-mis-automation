@@ -391,6 +391,14 @@ BEGIN
         EXEC mis.usp_wf6_record_usd_rate @reporting_period = @current_period,
              @usd_rate = @current_usd_rate, @run_id = @wf4_run_id;
 
+    -- PL USD Budget-side rate (V0030, 2026-11-21): a SEPARATE, fixed-for-the-fiscal-year rate, never the
+    -- period's own Actual rate above -- client feedback PL USD item 1. NULL (not a fabricated default) if
+    -- the parameter is ever removed; mis_wf6_finalize.py/mis_wf6a_pl_statements.py already treat a missing
+    -- rate as "show N/A", the same convention @current_usd_rate already follows.
+    DECLARE @budget_usd_rate decimal(19,6) = (
+        SELECT TRY_CAST(param_value AS decimal(19,6)) FROM ref.parameter
+         WHERE param_name = N'pl_usd_budget_rate');
+
     -- BS PL Format's own monthly history (added 2026-11-05, same session, owner direction: "BS
     -- PL Format Sheet ... values for each month & Quarterly"). Uses the SAME @fy_start_period/
     -- @current_period already computed above for PL INR's own history.
@@ -483,6 +491,7 @@ BEGIN
         wf4_pl_inr_history         = ISNULL(@pl_inr_history, N'[]'),
         wf4_pl_usd_rate_history    = ISNULL(@usd_rate_history, N'[]'),
         wf4_pl_usd_current_rate    = @current_usd_rate,
+        wf4_pl_usd_budget_rate     = @budget_usd_rate,
         wf4_bs_history             = ISNULL(@bs_history, N'[]'),
         wf4_gl_history             = ISNULL(@gl_history, N'[]'),
         wf4_budget_cells           = ISNULL(@budget_cells, N'[]'),

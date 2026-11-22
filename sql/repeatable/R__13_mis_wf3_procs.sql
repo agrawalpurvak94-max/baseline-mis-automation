@@ -230,14 +230,17 @@ BEGIN
     IF @v_bspl IS NULL OR @v_ref IS NULL OR @v_coa IS NULL
         THROW 50349, N'mis.usp_wf3_classify: a required reference version row is missing - apply V0011/R__09 first.', 1;
 
+    -- ad-hoc fallback (V0029, 2026-11-21): same convention as WF-2's usp_wf2_classify and WF-4's
+    -- usp_wf4_build_facts -- a GL that post-dates the frozen BS_PL_WORKBOOK source file falls back
+    -- to ref.gl_classification_override rather than blocking the whole run.
     INSERT calc.wf3_mapping (run_id, gl, mapping_status,
                              operational_main_grouping, operational_grouping,
                              coa_status, coa_main_grouping, coa_grouping,
                              reference_main_grouping, reference_grouping,
                              authority_disagreement, oq_p2_01_disagreement)
     SELECT @run_id, l.gl,
-           CASE WHEN op.gl IS NULL THEN 'UNMAPPED' ELSE 'MAPPED' END,
-           op.main_grouping, op.grouping_name,
+           CASE WHEN op.gl IS NULL AND ov.gl IS NULL THEN 'UNMAPPED' ELSE 'MAPPED' END,
+           ISNULL(op.main_grouping, ov.main_grouping), ISNULL(op.grouping_name, ov.grouping_name),
            CASE WHEN l.gl_class <> 'PL' THEN NULL WHEN coa.gl IS NULL THEN 'NOT_IN_COA' ELSE 'PRESENT' END,
            coa.main_grouping, coa.grouping_name,
            ref.main_grouping, ref.grouping_name,
@@ -256,6 +259,8 @@ BEGIN
     LEFT JOIN ref.pl_bs_mapping ref
       ON l.gl_class = 'PL' AND ref.version_id = @v_ref AND ref.source_authority = 'REFERENCE_WORKBOOK_PL_TAB'
      AND ref.side = 'PL' AND ref.cocd = @company_code AND ref.gl = l.gl
+    LEFT JOIN ref.gl_classification_override ov
+      ON ov.company_code = @company_code AND ov.gl = l.gl
     WHERE l.run_id = @run_id AND l.excluded = 0;
 
     INSERT ctl.finding (run_id, workflow_code, step_code, seq, code, severity, source,

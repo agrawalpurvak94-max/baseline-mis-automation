@@ -204,14 +204,18 @@ BEGIN
     IF @v_ref IS NULL OR @v_bspl IS NULL
         THROW 50246, N'mis.usp_wf2_classify: a pl_bs_mapping reference version row is missing - apply V0011/R__09 first.', 1;
 
+    -- ad-hoc fallback (V0029, 2026-11-21): a GL that post-dates both frozen reference-data source files
+    -- (e.g. GL 5501990, first seen in the 2026-09 RAW TB) has no row in either authority above; if it has
+    -- been given a provisional/confirmed classification in ref.gl_classification_override, that counts as
+    -- MAPPED rather than blocking the whole run -- never silently invented, always a disclosed, named row.
     INSERT calc.wf2_mapping (run_id, gl, mapping_status, ref_main_grouping, ref_grouping,
                              bspl_main_grouping, bspl_grouping, authority_agree)
     SELECT @run_id, l.gl,
            CASE WHEN l.gl_class = 'BS' THEN 'BS_NOT_IN_COA'
-                WHEN r.gl IS NULL AND b.gl IS NULL THEN 'REVIEW_UNMAPPED_PL_GL'
+                WHEN r.gl IS NULL AND b.gl IS NULL AND ov.gl IS NULL THEN 'REVIEW_UNMAPPED_PL_GL'
                 ELSE 'MAPPED' END,
-           r.main_grouping, r.grouping_name,
-           b.main_grouping, b.grouping_name,
+           ISNULL(r.main_grouping, ov.main_grouping), ISNULL(r.grouping_name, ov.grouping_name),
+           ISNULL(b.main_grouping, ov.main_grouping), ISNULL(b.grouping_name, ov.grouping_name),
            CASE WHEN l.gl_class <> 'PL' OR r.gl IS NULL OR b.gl IS NULL THEN NULL
                 WHEN r.main_grouping = b.main_grouping AND r.grouping_name = b.grouping_name THEN 1
                 ELSE 0 END
@@ -222,6 +226,8 @@ BEGIN
     LEFT JOIN ref.pl_bs_mapping b
       ON b.version_id = @v_bspl AND b.source_authority = 'BS_PL_WORKBOOK'
      AND b.side = 'PL' AND b.cocd = @company_code AND b.gl = l.gl
+    LEFT JOIN ref.gl_classification_override ov
+      ON ov.company_code = @company_code AND ov.gl = l.gl
     WHERE l.run_id = @run_id;
 
     INSERT ctl.finding (run_id, workflow_code, step_code, seq, code, severity, source,
