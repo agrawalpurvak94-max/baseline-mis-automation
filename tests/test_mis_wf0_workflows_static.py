@@ -88,7 +88,10 @@ def test_inactive_and_isolated(wf):
             url = n["parameters"]["url"]
             assert "file_service_base_url" in url or "builder_base_url" in url
             assert not any(h["name"].lower() == "x-api-key" for h in n["parameters"].get("headerParameters", {}).get("parameters", []))
-    assert gen.FILE_SERVICE_URL == "https://medreich-mis-file-service:8443" and gen.BUILDER_URL == "https://medreich-mis-workbook-builder:8443"
+    # The release made both endpoints overridable ("={{ $env.MIS_..._URL || '<default>' }}"); the DEFAULT must still be the isolated MIS service, so a
+    # workflow without the override can never reach the Inventory services.
+    assert gen.FILE_SERVICE_URL == "={{ $env.MIS_FILE_SERVICE_URL || 'https://medreich-mis-file-service:8443' }}"
+    assert gen.BUILDER_URL == "={{ $env.MIS_BUILDER_URL || 'https://medreich-mis-workbook-builder:8443' }}"
 
 
 def test_no_secrets(wf):

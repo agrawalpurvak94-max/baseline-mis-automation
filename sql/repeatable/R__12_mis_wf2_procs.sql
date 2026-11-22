@@ -35,6 +35,18 @@ BEGIN
         RETURN;
     END
 
+    -- 2026-11-22: a STANDALONE run of this stage is the newest successful run of its month and so becomes that month's HISTORY source
+    -- (R__23). Refuse it, before anything is written, when the period already has a CURRENT published report (R__19 mis.fn_period_run_block).
+    -- A child of a RUNNING master is not refused (no published report exists yet), a replacement after supersession is not refused, and a
+    -- finished run re-opened above returns early. The RUNNING kind is deliberately not applied here: the child of the period's own master
+    -- would trip it; usp_wf6_open serialises masters per period.
+    DECLARE @period_block nvarchar(400) = mis.fn_period_run_block(@reporting_period, NULL);
+    IF @period_block IS NOT NULL AND LEFT(@period_block, 14) = N'CURRENT_REPORT'
+    BEGIN
+        DECLARE @period_block_msg nvarchar(500) = N'mis.usp_wf2_open: ' + @period_block;
+        THROW 50614, @period_block_msg, 1;
+    END
+
     DELETE calc.wf2_mapping       WHERE run_id = @run_id;
     DELETE calc.wf2_reconciliation WHERE run_id = @run_id;
     DELETE calc.wf2_unit           WHERE run_id = @run_id;

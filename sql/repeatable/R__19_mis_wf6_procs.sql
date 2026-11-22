@@ -66,6 +66,7 @@ GO
 
 -- ---- open / idempotent-restart guard (same shape as every usp_wfN_open) -------------------------
 -- 2026-11-21: also the hard stop for one active run / one current report per reporting period (errors 50611-50613).
+-- 2026-11-22: 50614 = a standalone WF-2/WF-4 open refused for a period with a current report (R__12/R__15); 50615 = invalid request here.
 CREATE OR ALTER PROCEDURE mis.usp_wf6_open
     @run_id           nvarchar(40),
     @reporting_period nvarchar(40),
@@ -76,6 +77,14 @@ BEGIN
 
     IF NOT EXISTS (SELECT 1 FROM run.run WHERE run_id = @run_id)
         THROW 50610, N'mis.usp_wf6_open: unknown run_id - the run must be created first.', 1;
+
+    -- 2026-11-22: validate the request BEFORE anything is opened or locked: an invalid period or company must never open a master (and so can
+    -- never reach a child workflow). The n8n node creates the run record in the same batch just before this call, so a refused request leaves
+    -- only that control row family (run.run / run_version_pin / run_event) - nothing financial.
+    IF @reporting_period IS NULL OR @reporting_period NOT LIKE '[0-9][0-9][0-9][0-9]-[0-1][0-9]'
+       OR TRY_CAST(RIGHT(@reporting_period, 2) AS int) NOT BETWEEN 1 AND 12
+       OR @company_code IS NULL OR LEN(LTRIM(RTRIM(@company_code))) = 0
+        THROW 50615, N'mis.usp_wf6_open: reporting_period must be YYYY-MM (month 01-12) and company_code must be given.', 1;
 
     DECLARE @existing varchar(20) = (SELECT status FROM calc.wf6_result WHERE run_id = @run_id);
     IF @existing IN ('PASS', 'REVIEW', 'FAIL')

@@ -203,7 +203,8 @@ class TestConcurrency:
         try:
             r1 = new_run(c1, "2035-07")
             r2 = new_run(c2, "2035-07")
-            c2.commit()                                         # c2's own run row is committed-free: it is rolled back below via c2.rollback()
+            # NOTE (2026-11-22): there used to be a `c2.commit()` here. It COMMITTED c2's run record (one orphan run.run row, period 2035-07) into the pilot DB.
+            # c2's transaction must stay open and be rolled back in `finally`.
             open_run(c1, r1, "2035-07")                         # takes the applock + inserts RUNNING; NOT committed
 
             def second():

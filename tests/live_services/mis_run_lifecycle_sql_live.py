@@ -41,7 +41,9 @@ pytestmark = pytest.mark.skipif(not _SQL, reason="pilot SQL Server / ODBC not re
 REQ = {"manpower_reclass_lakh": 225.0, "sales_promotion_ic_lakh": 98.61, "intercompany_sales_usd_lakh": 4948.92, "meiji_sales_lakh": 2208.17,
        "adj_ay13_lakh": 7.78, "adj_ay22_lakh": 0.0, "adj_ay27_residual_lakh": 17.27, "adj_ay33_lakh": 0.0, "other_income_gl_adj_lakh": 0.0}
 PL = "Unit-1"
-SYN = "2035"                      # synthetic year (the UI accepts years up to 2035) for the Manual Entries tests (nothing is kept: the transaction is rolled back)
+SYN = "2019"                      # synthetic year for the Manual Entries tests: EARLIER than every real or test period on the pilot, so no earlier set (and no
+                                  # Sales Register history) can be inherited from outside the test. (It was 2035 until 2026-11-22; real engine tests then created 2034 sets
+                                  # that count as "earlier months" of 2035 and were inherited.) Nothing is kept: every transaction is rolled back.
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -291,12 +293,13 @@ class TestHistoryExclusionR23:
         assert self._hist(tx, proc) == before                                      # ZERO impact on every existing figure
 
     def test_a_superseded_run_leaves_the_pl_inr_and_plant_history_and_the_month_falls_back(self, tx):
-        pre = q(tx, "SELECT TOP (1) r.run_id, r.reporting_period FROM calc.wf4_result r WHERE r.status IN ('PASS','PASS_WITH_WARNINGS') "
-                    "AND r.reporting_period LIKE '[0-9][0-9][0-9][0-9]-[0-9][0-9]' ORDER BY r.created_utc DESC")
-        if not pre:
-            pytest.skip("no WF-4 run on this database")
-        run, period = pre[0]["run_id"], pre[0]["reporting_period"]
         self._apply_new_r23(tx)
+        # pick a run that IS a history source right now (taken from the procedure itself): other sessions supersede and re-run real months, so "the newest
+        # WF-4 run" is not necessarily one that feeds history
+        feeding = sorted({(r[0], r[1]) for r in self._hist(tx, "mis.usp_wf6_get_pl_inr_history")}, reverse=True)
+        if not feeding:
+            pytest.skip("no month has a WF-4 run feeding history on this database")
+        period, run = feeding[0]
         used_before = {r[1] for r in self._hist(tx, "mis.usp_wf6_get_pl_inr_history") if r[0] == period}
         assert run in used_before
         supersede(tx, uuid.uuid4().hex, period, None, [(run, "WF-4")], state="completed")
@@ -435,4 +438,5 @@ class TestFinanceUiAgainstRealSql:
 def test_nothing_was_left_behind_by_this_module():
     """a FRESH connection: no synthetic-period Manual Entries and no supersession rows from these tests exist"""
     assert pipeline.sql_rows(f"SELECT COUNT(*) AS n FROM ctl.manual_input_set WHERE reporting_period LIKE '{SYN}-%'")[0]["n"] == 0
-    assert pipeline.sql_rows("SELECT COUNT(*) AS n FROM ctl.run_supersession WHERE reason LIKE 'Live%'")[0]["n"] == 0
+    # the exact reasons THESE tests use (a looser 'Live%' also matched the deliberate audit row of a real engine test)
+    assert pipeline.sql_rows("SELECT COUNT(*) AS n FROM ctl.run_supersession WHERE reason LIKE 'Live test - %' OR reason LIKE 'Live UI test - %'")[0]["n"] == 0
