@@ -42,7 +42,7 @@ import urllib.request
 import uuid
 import zipfile
 
-REPO = r"C:\Medreich-Replica\Medreich-MIS-Dev\repo"
+REPO = os.environ.get("MIS_REPO_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the checkout this file lives in
 for _p in (os.path.join(REPO, "tools"), os.path.join(REPO, "services", "mis_workbook_builder")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -58,13 +58,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Every path/endpoint in one place; tests override CFG, never the module constants.
 CFG = {
     "results_dir": os.path.join(HERE, "results"),
-    "input_dir": r"C:\Medreich-Replica\files\MedreichMIS\Input",
-    "fas_base": "https://127.0.0.1:18443",
-    "fas_key_file": r"C:\Medreich-Replica\secrets\mis_fas_api_key.txt",
-    "fas_cert": r"C:\Medreich-Replica\certs\file-service.crt",
-    "wbb_base": "https://127.0.0.1:18444",
+    # Defaults are this pilot machine's layout; every one can be overridden with an environment variable (docs/deployment/DEPLOYMENT_GUIDE.md).
+    "input_dir": os.environ.get("MIS_INPUT_DIR", r"C:\Medreich-Replica\files\MedreichMIS\Input"),
+    "fas_base": os.environ.get("MIS_FAS_BASE_URL", "https://127.0.0.1:18443"),
+    "fas_key_file": os.environ.get("MIS_FAS_KEY_FILE", r"C:\Medreich-Replica\secrets\mis_fas_api_key.txt"),
+    "fas_cert": os.environ.get("MIS_FAS_CERT_FILE", r"C:\Medreich-Replica\certs\file-service.crt"),
+    "wbb_base": os.environ.get("MIS_WBB_BASE_URL", "https://127.0.0.1:18444"),
     "n8n_base": os.environ.get("N8N_BASE_URL", "http://localhost:5678"),
-    "n8n_key_file": r"C:\Medreich-Replica\secrets\n8n_api_key.txt",
+    "n8n_key_file": os.environ.get("MIS_N8N_KEY_FILE", r"C:\Medreich-Replica\secrets\n8n_api_key.txt"),
     "sql_conn_file": os.path.join(REPO, "secrets", "mis_dev_app.connection.txt"),
     "e2e_script": os.path.join(REPO, "tools", "run_five_month_e2e_live.py"),
     "wf0_driver": os.path.join(REPO, "tests", "live_n8n", "mis_wf0_live.py"),

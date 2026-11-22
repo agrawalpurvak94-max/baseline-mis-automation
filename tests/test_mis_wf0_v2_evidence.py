@@ -31,11 +31,16 @@ def sha(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
-def test_v1_workflows_unchanged_since_the_backup(ev):
+def test_the_pre_refactor_backup_is_intact(ev):
+    """The frozen pre-refactor backup still matches its own SHA256SUMS.
+
+    This used to also demand that the repository's workflow files and generator equal the backup byte for byte. That held only until
+    the customer-neutral release (b5142a5, 2026-11-20), which deliberately changed them (overridable service URLs, neutral names). The
+    repository's CURRENT files are pinned by test_mis_wf0_workflows_static.test_generator_is_deterministic_and_files_are_current
+    (generator output == committed JSON), so the backup is evidence of the original state and nothing more."""
     sums = {l.split("  ", 1)[1].strip(): l.split("  ", 1)[0] for l in open(os.path.join(ev, "backup", "SHA256SUMS.txt"), encoding="utf-8-sig").read().splitlines() if "  " in l}
     for fn in ("MIS-WF-0.1 - SAP Input Processing.json", "MIS-WF-0.2 - RAW TB Build, Reconciliation & Release.json"):
-        assert sha(os.path.join(ROOT, "n8n", "workflows", fn)) == sums[fn] == sha(os.path.join(ev, "backup", fn))
-    assert sha(os.path.join(ROOT, "n8n", "build_mis_wf0.py")) == sums["build_mis_wf0.py"]
+        assert sums[fn] == sha(os.path.join(ev, "backup", fn)), fn
 
 
 def test_node_counts_before_and_after(ev):

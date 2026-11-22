@@ -147,6 +147,26 @@ Start the Finance UI separately, on whichever workstation will run the monthly j
 process, not a container): `Run MIS Tester.bat` under `tools/mis_tester_ui/` (binds to
 `127.0.0.1:5151` by design -- see §9).
 
+The Finance UI finds its own checkout from the location of `pipeline.py`. Its defaults match the pilot
+workstation (`C:\Medreich-Replica\...`); on any other machine set these environment variables before
+starting it (all optional):
+
+| Variable | Meaning |
+|---|---|
+| `MIS_REPO_DIR` | the checkout (default: derived from the file's own location) |
+| `MIS_INPUT_DIR` | the File Service `Input` folder the UI stages uploads into |
+| `MIS_FAS_BASE_URL`, `MIS_WBB_BASE_URL` | File Service / Workbook Builder URLs as seen from the UI host |
+| `MIS_FAS_KEY_FILE`, `MIS_FAS_CERT_FILE` | File Service API key file and CA certificate |
+| `MIS_N8N_KEY_FILE`, `N8N_BASE_URL` | n8n API key file and base URL |
+
+The SQL connection comes from `secrets/mis_dev_app.connection.txt` (never committed). Database objects are
+created and updated with `sql/migrate/Invoke-MisMigrate.ps1` (**keep the `.sql` files' line endings as
+committed: the migration journal hashes the raw bytes**). The Workbook Builder image is built from
+`services/mis_workbook_builder/Dockerfile.mis`; `deploy/docker-compose.yml` takes the image tags from `WBB_IMAGE` / `FAS_IMAGE` in `.env`, so a customer install
+uses the release's own tag, not the pilot's `mis-v*` tags. `deploy/Start-MisServices.ps1` is a **pilot-only,
+legacy** script (it recreates the containers and pins old `mis-v2`/`mis-v3` tags): do not use it on a customer
+install, and do not run it on the pilot either; use `deploy/Start-MIS-Pilot.ps1` there.
+
 ## 7. Running the monthly MIS process
 
 1. Confirm both MIS services report healthy (`docker compose ps`).
@@ -154,9 +174,17 @@ process, not a container): `Run MIS Tester.bat` under `tools/mis_tester_ui/` (bi
    or `MIS-WF-1` directly for Direct-RAW-TB mode, then `MIS-WF-6` to finalize), or drive it from
    the Finance UI, which wraps the same n8n calls with a guided workflow and the dual operating
    modes documented in CLAUDE.md §5.1-§5.6.
-3. Manual Entries: nothing is uploaded -- the generated workbook's own `Manual Entries` tab is
-   where the customer types this month's values; re-running finalization picks them up live.
-4. Confirm the final workbook was published to the File Service's `Output` zone
+3. Manual Entries: in both run forms of the Finance UI there is an optional **Manual Entries file** field
+   (with a template download beside it) for the **current month only**. It is checked at "Check files" and
+   stored in SQL as a new immutable input set when the run starts. With no file, the previous month's
+   values are carried forward and the review page asks Finance to acknowledge that. The generated
+   workbook's `Manual Entries` tab shows the values that were used.
+4. Run control: **one active run and one current report per reporting period**. Starting a period that
+   already has a published report is refused until Finance uses **Delete / supersede...** in Run History
+   (a reason is required; nothing is erased, the old workbook is simply no longer offered). The same rule
+   is enforced in SQL, so a direct call to the n8n workflows cannot bypass it
+   (`docs/migration/run-control-webhook-guard-2026-11-22.md`).
+5. Confirm the final workbook was published to the File Service's `Output` zone
    (`FILES_ROOT_HOST/Output/`) before considering the run complete.
 
 ## 8. Stopping services safely

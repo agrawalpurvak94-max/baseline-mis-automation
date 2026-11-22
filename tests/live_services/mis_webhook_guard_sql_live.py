@@ -5,7 +5,7 @@ A DIRECT call of the WF-6 master (the n8n 'webhook' path: the temporary harness 
 'Create Master Run + Open WF-6') and a DIRECT call of WF-4 / WF-2 must not leave partial financial state.
 
 How it is tested (and why): the statement under test is taken VERBATIM from the committed WF-6 workflow JSON (`node_batch`), with only the three n8n
-expressions replaced by literals. Every test works in a transaction that is ALWAYS ROLLED BACK, on SYNTHETIC periods in 2033, and applies the
+expressions replaced by literals. Every test works in a transaction that is ALWAYS ROLLED BACK, on SYNTHETIC periods in 2031 (2032-01 is the one "next year" period; 2033-2034 are used by real-engine E2E runs), and applies the
 repository's R__12 / R__15 / R__19 / R__23 INSIDE that transaction, so it passes whether or not they are applied to the pilot database yet and never
 changes the pilot's procedures. A refusal inside a transaction is observed with TRY/CATCH (the transaction becomes uncommittable but stays readable),
 which lets us count what the refused call has ALREADY persisted. 'Footprint' = every row, in every table of the run/calc/stg/ctl/out/ref schemas,
@@ -190,11 +190,11 @@ def refused_open(c, proc_call, params, expect_err):
 # ======================================================================================================================
 class TestTheNodeStatementIsTheRealOne:
     def test_the_extracted_batch_is_create_then_open_in_one_statement(self):
-        b = node_batch("2033-04")
-        assert b.index("usp_run_create") < b.index("usp_wf6_open") and "N'2033-04'" in b and "N'1000'" in b and "@mode = 'TEST'" in b
+        b = node_batch("2031-04")
+        assert b.index("usp_run_create") < b.index("usp_wf6_open") and "N'2031-04'" in b and "N'1000'" in b and "@mode = 'TEST'" in b
 
     def test_it_really_creates_and_opens_a_master_for_a_free_period(self, tx):
-        err, msg, rid = in_catch(tx, batch_with_rid("2033-04"))
+        err, msg, rid = in_catch(tx, batch_with_rid("2031-04"))
         assert err is None and rid
         assert q(tx, "SELECT status FROM calc.wf6_result WHERE run_id=?", rid)[0]["status"] == "RUNNING"
 
@@ -202,7 +202,7 @@ class TestTheNodeStatementIsTheRealOne:
 class TestA_DuplicatePeriod:
     """a direct WF-6 call (and a direct WF-4 / WF-2 call) for a period that already has a CURRENT report"""
 
-    def _period_with_report(self, tx, period="2033-04"):
+    def _period_with_report(self, tx, period="2031-04"):
         assert footprint(tx, period) == {}, "synthetic period is not empty on this database - choose another"
         m = new_run(tx, period)
         open_wf6(tx, m, period)
@@ -211,19 +211,19 @@ class TestA_DuplicatePeriod:
 
     def test_the_exact_node_statement_is_refused_for_a_period_with_a_current_report(self, tx):
         self._period_with_report(tx)
-        err, msg, rid = in_catch(tx, batch_with_rid("2033-04"))
+        err, msg, rid = in_catch(tx, batch_with_rid("2031-04"))
         assert err == 50612 and "already exists" in msg and "supersede" in msg
 
     def test_what_the_create_step_persists_before_the_open_can_refuse_is_only_the_run_record_family(self, tx):
         """n8n runs usp_run_create and usp_wf6_open in ONE batch; create autocommits first. This is everything that therefore survives a refusal
         (usp_wf6_open itself refuses inside its own transaction, before any DML, and rolls back: see test_the_refusal_is_the_first_thing_open_does)"""
         self._period_with_report(tx)
-        before = footprint(tx, "2033-04")
-        rid = new_run(tx, "2033-04")
-        d = delta(footprint(tx, "2033-04", [rid]), before)
+        before = footprint(tx, "2031-04")
+        rid = new_run(tx, "2031-04")
+        d = delta(footprint(tx, "2031-04", [rid]), before)
         assert set(d) <= RUN_FAMILY and d.get("run.run") == 1, d          # no calc / stg / ctl / out / ref row of any kind
-        assert q(tx, "SELECT COUNT(*) n FROM calc.wf4_result WHERE reporting_period='2033-04'")[0]["n"] == 0          # no WF-4 state at all
-        assert q(tx, "SELECT COUNT(*) n FROM calc.wf2_result WHERE reporting_period='2033-04'")[0]["n"] == 0
+        assert q(tx, "SELECT COUNT(*) n FROM calc.wf4_result WHERE reporting_period='2031-04'")[0]["n"] == 0          # no WF-4 state at all
+        assert q(tx, "SELECT COUNT(*) n FROM calc.wf2_result WHERE reporting_period='2031-04'")[0]["n"] == 0
 
     def test_the_refusal_is_the_first_thing_open_does(self):
         """structural: in usp_wf6_open the unknown-run check, the request validation and the period rule all precede the first DELETE / INSERT"""
@@ -235,20 +235,20 @@ class TestA_DuplicatePeriod:
     @pytest.mark.parametrize("opener,proc,table", [(open_wf4, "usp_wf4_open", "calc.wf4_result"), (open_wf2, "usp_wf2_open", "calc.wf2_result")])
     def test_a_direct_wf4_or_wf2_call_is_rejected_before_it_writes_anything(self, tx, opener, proc, table):
         self._period_with_report(tx)
-        r = new_run(tx, "2033-04")                                   # the standalone workflow creates its own run first, as n8n does
-        before = footprint(tx, "2033-04")
+        r = new_run(tx, "2031-04")                                   # the standalone workflow creates its own run first, as n8n does
+        before = footprint(tx, "2031-04")
         if proc == "usp_wf4_open":
-            msg = refused_open(tx, "EXEC mis.usp_wf4_open @run_id=?, @reporting_period=?, @raw_tb_source_sheet=N'RAW TB', @budget_source_sheet=N'Budget 26-27', @source_kind='FIXTURE'", (r, "2033-04"), 50614)
+            msg = refused_open(tx, "EXEC mis.usp_wf4_open @run_id=?, @reporting_period=?, @raw_tb_source_sheet=N'RAW TB', @budget_source_sheet=N'Budget 26-27', @source_kind='FIXTURE'", (r, "2031-04"), 50614)
         else:
-            msg = refused_open(tx, "EXEC mis.usp_wf2_open @run_id=?, @reporting_period=?, @raw_tb_source_sheet=N'RAW TB', @source_kind='FIXTURE'", (r, "2033-04"), 50614)
+            msg = refused_open(tx, "EXEC mis.usp_wf2_open @run_id=?, @reporting_period=?, @raw_tb_source_sheet=N'RAW TB', @source_kind='FIXTURE'", (r, "2031-04"), 50614)
         assert "CURRENT_REPORT" in msg
-        assert footprint(tx, "2033-04") == before                     # the refused open added NOTHING (not even a RUNNING result row)
+        assert footprint(tx, "2031-04") == before                     # the refused open added NOTHING (not even a RUNNING result row)
         assert q(tx, f"SELECT COUNT(*) n FROM {table} WHERE run_id=?", r)[0]["n"] == 0
 
 
 class TestB_SupersededReplacement:
     def test_the_replacement_is_accepted_and_only_it_feeds_the_history(self, tx):
-        p = "2033-05"
+        p = "2031-05"
         assert footprint(tx, p) == {}
         old4, oldm = new_run(tx, p), new_run(tx, p)
         open_wf4(tx, old4, p)                                          # allowed: no published report yet (this is also the child-of-a-running-master / pre-run path)
@@ -282,7 +282,7 @@ class TestC_Concurrency:
         """uses the pilot's APPLIED lock logic with NO in-transaction DDL (uncommitted DDL on usp_wf6_open would block the second connection on a schema lock)"""
         if pipeline.sql_runs_in_progress():
             pytest.skip("a real run is in progress")
-        p = "2033-06"
+        p = "2031-06"
         c1, c2 = pipeline._sql_conn(), pipeline._sql_conn()
         res, th = {}, None
         try:
@@ -322,13 +322,13 @@ class TestC_Concurrency:
 
 
 class TestD_InvalidRequests:
-    @pytest.mark.parametrize("period", [None, "", "abc", "2033-13", "2033-00", "203304", "2033-4", "2033-04 ", "x033-04", "2033/04", "2033-04-01"])
+    @pytest.mark.parametrize("period", [None, "", "abc", "2031-13", "2031-00", "203304", "2031-4", "2031-04 ", "x033-04", "2033/04", "2031-04-01"])
     def test_an_invalid_period_is_refused_before_any_master_exists(self, tx, period):
         err, msg, rid = in_catch(tx, batch_with_rid(period))
         assert err == 50615, (period, err, msg)
         assert "YYYY-MM" in msg
 
-    @pytest.mark.parametrize("period", [None, "", "abc", "2033-13", "2033-00", "2033-04 "])
+    @pytest.mark.parametrize("period", [None, "", "abc", "2031-13", "2031-00", "2031-04 "])
     def test_an_invalid_request_creates_no_financial_state(self, tx, period):
         """the create step is the only thing that runs before the refusal; measure exactly that, then confirm the open refuses it"""
         rid = new_run(tx, period)
@@ -339,20 +339,20 @@ class TestD_InvalidRequests:
 
     @pytest.mark.parametrize("company", [None, "", "   "])
     def test_a_missing_company_is_refused_and_no_master_is_opened(self, tx, company):
-        err, msg, rid = in_catch(tx, batch_with_rid("2033-04", company))
+        err, msg, rid = in_catch(tx, batch_with_rid("2031-04", company))
         assert err is not None, "a request without a company must not open a master"
-        assert q(tx, "SELECT COUNT(*) n FROM calc.wf6_result WHERE reporting_period='2033-04'")[0]["n"] == 0
-        assert {t: n for t, n in footprint(tx, "2033-04").items() if t not in RUN_FAMILY} == {}
+        assert q(tx, "SELECT COUNT(*) n FROM calc.wf6_result WHERE reporting_period='2031-04'")[0]["n"] == 0
+        assert {t: n for t, n in footprint(tx, "2031-04").items() if t not in RUN_FAMILY} == {}
 
     def test_a_valid_period_is_still_accepted(self, tx):
-        for p in ("2033-04", "2033-12", "2034-01"):
+        for p in ("2031-04", "2031-12", "2032-01"):
             err, _, rid = in_catch(tx, batch_with_rid(p))
             assert err is None and q(tx, "SELECT status FROM calc.wf6_result WHERE run_id=?", rid)[0]["status"] == "RUNNING"
 
 
 class TestE_FailureAndRetry:
     def test_a_failed_master_does_not_block_and_the_retry_is_clean(self, tx):
-        p = "2033-07"
+        p = "2031-07"
         m1 = new_run(tx, p)
         open_wf6(tx, m1, p)
         q(tx, "UPDATE calc.wf6_result SET status='FAIL' WHERE run_id=?", m1)         # what usp_wf6_finish records for a failed run
@@ -365,7 +365,7 @@ class TestE_FailureAndRetry:
         assert q(tx, "SELECT COUNT(*) n FROM calc.wf6_result WHERE reporting_period=? AND status='RUNNING'", p)[0]["n"] == 1
 
     def test_a_failed_standalone_wf4_run_can_be_retried(self, tx):
-        p = "2033-07"
+        p = "2031-07"
         a = new_run(tx, p)
         open_wf4(tx, a, p)
         q(tx, "UPDATE calc.wf4_result SET status='FAIL' WHERE run_id=?", a)
@@ -377,7 +377,7 @@ class TestE_FailureAndRetry:
 
 class TestChildOfARunningMasterIsNotRefused:
     def test_wf2_and_wf4_children_open_while_their_own_master_runs_and_are_refused_once_it_is_published(self, tx):
-        p = "2033-08"
+        p = "2031-08"
         m = new_run(tx, p)
         open_wf6(tx, m, p)                                                            # master RUNNING, no published report yet
         c4, c2_ = new_run(tx, p), new_run(tx, p)
@@ -395,7 +395,7 @@ class TestSimultaneousPreRuns:
     pre-run that passed the check - so it is always the newest run and the only history source. (Measured, not assumed.)"""
 
     def test_two_pre_runs_started_together_are_both_accepted_but_only_the_masters_own_wf4_feeds_the_history(self, tx):
-        p = "2033-11"
+        p = "2031-11"
         x = new_run(tx, p); time.sleep(0.02)
         y = new_run(tx, p); time.sleep(0.02)                                          # the 'same second' pre-run of the second submission
         assert open_wf4(tx, x, p)["open_action"] == "RUN"                             # no master and no report yet: nothing to refuse (by design)
@@ -434,7 +434,7 @@ class TestProcedureCreationOrder:
 def test_nothing_was_left_behind_by_this_module():
     c = pipeline._sql_conn()
     try:
-        for p in ("2033-04", "2033-05", "2033-06", "2033-07", "2033-08", "2033-12", "2034-01"):
+        for p in ("2031-04", "2031-05", "2031-06", "2031-07", "2031-08", "2031-12", "2032-01"):
             assert footprint(c, p) == {}, p
     finally:
         c.close()

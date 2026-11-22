@@ -39,8 +39,21 @@ The engine runs WF-4 once on its own (the *pre-run*) before the master opens, so
 
 Concurrency is proved in SQL (two connections, one winner, nothing partial: `TestC_Concurrency`), not with two live engine runs: the live n8n harness activates and then restores shared workflows, so two simultaneous real runs would interfere with each other by design.
 
+## 5a. Release decision on the two known n8n run-record limitations (2026-11-22)
+
+Both are **accepted for release and not fixed**, because fixing either means editing the validated WF-6 n8n workflow (a live-imported graph) to remove run-record rows that carry no financial meaning:
+
+| Limitation | Why it is not release-blocking |
+|---|---|
+| A refused WF-6 call leaves its `run.run` / `run.run_version_pin` / `run.run_event` rows (the node creates the run, then the guard refuses). | Inert: no `calc` / `stg` / `out` / `ctl` row, no workbook. The run-control rule reads `calc.wf6_result` only, so these rows never block a retry or count as a run (tested: `TestE_FailureAndRetry`). The tables are append-only by policy. |
+| A refused concurrent submission can leave one extra *completed* WF-4 row from the engine's pre-run. | It can never become the report or the history source (the master's own WF-4 child is always newest: `TestSimultaneousPreRuns`), and it is superseded together with its period. |
+
+Revisit only if Finance wants a spotless audit trail: create the run after the guard in the WF-6 node, or claim the period before the pre-run in `pipeline._run`.
+
 ## 6. Tests
 
 * Offline: `tests/test_mis_webhook_path.py` (12 structural pins: no standing webhook, the harness path is random and deleted, nothing persistent before the master-run node, the guard ordering inside the procedures, a single rule used by every path).
 * Live (real database, every write rolled back; synthetic periods): `tests/live_services/mis_webhook_guard_sql_live.py` (36). `mis_period_guard_sql_live.py` and `mis_run_lifecycle_sql_live.py` were hardened against residue left by real engine tests (earlier synthetic years, other sessions' supersession rows) and a stray `commit()` was removed.
+* The live guard tests use the reserved synthetic year **2031** (plus `2032-01`); real-engine E2E runs must use other years (the 2033-2034 periods hold real-engine results). They moved from 2033 once an E2E run had legitimately used `2033-04`.
+* `tests/test_mis_wf0_v2_evidence.py::test_v1_workflows_unchanged_since_the_backup` is replaced by `test_the_pre_refactor_backup_is_intact`: it demanded that the repository's WF-0 files equal the pre-refactor backup byte for byte, which stopped being true at the customer-neutral release (`b5142a5`). The backup is still checked against its own `SHA256SUMS`; the repository's current WF-0 files are pinned by `test_mis_wf0_workflows_static.test_generator_is_deterministic_and_files_are_current`.
 * `tests/test_mis_wf0_workflows_static.py` was updated: the WF-0 generator's service URLs have been overridable (`$env.MIS_FILE_SERVICE_URL || '<default>'`) since the customer-neutral release; the test still demanded the bare string. It now pins the default endpoint inside the expression (still the isolated MIS service).
