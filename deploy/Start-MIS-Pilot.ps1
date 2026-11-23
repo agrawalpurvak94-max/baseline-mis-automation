@@ -83,6 +83,8 @@ if ($allBackend) {
         # Launched through WMI so the UI is fully detached: it inherits no handle from this shell (a piped/captured run of this
         # script would otherwise never see end-of-output) and keeps running after this window closes.
         $py = (Get-Command python -ErrorAction Stop).Source
+        # pythonw has no console, so a stray Ctrl+C / console close (seen 2026-11-23: the UI died twice) cannot reach it
+        $pyw = Join-Path (Split-Path $py) 'pythonw.exe'; if (Test-Path $pyw) { $py = $pyw }
         $env0 = if ($NoBrowser) { 'set MIS_UI_NO_BROWSER=1&& ' } else { '' }
         $cmd = 'cmd /c "cd /d "{0}" && {1}"{2}" app.py >> app_server.log 2>> app_server.err.log"' -f $UiDir, $env0, $py
         $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $UiDir }
