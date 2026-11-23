@@ -10,9 +10,10 @@ DELETE ref.wf4_pl_inr_adjustment;
 DELETE ref.wf4_pl_inr_component;
 DELETE ref.wf4_budget_crosswalk;
 DELETE ref.wf4_budget_not_consumed;
-DELETE ref.wf4_pl_inr_line;
+-- The line table is UPSERTED, not deleted and re-inserted: calc.wf4_pl_inr_result references line_key (FK_wf4_plinr_line), so once any
+-- run exists a plain DELETE fails (found 2026-11-23, the first time R__14 was re-applied after the initial release).
 
-INSERT ref.wf4_pl_inr_line (line_order, line_key, label, row_type, section, subsection, zero_line, hardcode_key, formula, note) VALUES
+MERGE ref.wf4_pl_inr_line AS t USING (VALUES
 (0, N'direct_sales_inr', N'Direct Sales INR ', N'DETAIL', N'Revenue', NULL, 0, NULL, NULL, N''),
  (1, N'direct_sales_usd', N'Direct Sales USD ', N'DETAIL', N'Revenue', NULL, 0, NULL, NULL, N'Client PL INR!AT7 = -GETPIVOTDATA(''Sales'',''Exports'')/100000 - AT8 (Inter-company Sales USD) - AT9 (Meiji). The section sign (-1) negates the Exports component; then the Inter-company and Meiji LINES are subtracted by cell reference.'),
  (2, N'intercompany_sales_usd', N'lnter-company Sales USD ', N'DETAIL', N'Revenue', NULL, 0, N'intercompany_sales_usd_lakh', NULL, N''),
@@ -37,7 +38,7 @@ INSERT ref.wf4_pl_inr_line (line_order, line_key, label, row_type, section, subs
  (21, N'mfg_facility', N'Facility Maintenance', N'DETAIL', N'Operating Expenses', N'MANUFACTURING', 0, NULL, NULL, N''),
  (22, N'mfg_lab', N'Laboratory expenses', N'DETAIL', N'Operating Expenses', N'MANUFACTURING', 0, NULL, NULL, N''),
  (23, N'mfg_consumables', N'General Consumables', N'DETAIL', N'Operating Expenses', N'MANUFACTURING', 0, NULL, NULL, N''),
- (24, N'mfg_admin', N'Admin Overheads', N'DETAIL', N'Operating Expenses', N'MANUFACTURING', 0, NULL, NULL, N'Client PL INR!AT36 also applies ''- AY27'' (the 18.59 L residual is reclassed FROM Manufacturing Admin Overheads TO the Extraordinary Expenses line - net zero on PAT). The client''s additional ''Mapping!D15/D16/D18/D9'' cross-references are NOT reproduced (structure unknown; see review items).'),
+ (24, N'mfg_admin', N'Admin Overheads', N'DETAIL', N'Operating Expenses', N'MANUFACTURING', 0, NULL, NULL, N'Client PL INR!AT36 also applies ''- AY27'' (the 18.59 L residual is reclassed FROM Manufacturing Admin Overheads TO the Extraordinary Expenses line - net zero on PAT). Client formula (identical in every month Apr-Sep 2026): =SUMIF(Mapping!B6:B18,''Admin Overheads'',Mapping!D6:D18)/100000 + Mapping!D15 + D16 + D18 + D9 (/100000) - AX27. Mapping rows 9/15/16/18 are Legal & Professional / Sales Promotlon / Travelling Expenses / Communication and column D is the Manufacturing share, so the Manufacturing share of every grouping that has no Manufacturing line of its own is folded into Manufacturing Admin Overheads (resolved 2026-11-23 from the client''s April V2 Mapping sheet; it is what makes the client''s TB check cell AT101 equal 0).'),
  (25, N'mfg_conversion', N'Conversion Charges', N'DETAIL', N'Operating Expenses', N'MANUFACTURING', 0, NULL, NULL, N''),
  (26, N'mfg_conversion_ic', N'Conversion Charges - IC', N'DETAIL', N'Operating Expenses', N'MANUFACTURING', 1, NULL, NULL, N''),
  (27, N'mfg_subtotal', N'Sub-total', N'SUBTOTAL', N'Operating Expenses', N'MANUFACTURING', 0, NULL, NULL, N''),
@@ -70,7 +71,14 @@ INSERT ref.wf4_pl_inr_line (line_order, line_key, label, row_type, section, subs
  (54, N'tax', N'Tax', N'DETAIL', N'Tax', NULL, 0, NULL, NULL, N''),
  (55, N'pat', N'Proflt after Tax', N'KPI', N'PAT', NULL, 0, NULL, N'pbt - tax', N''),
  (56, N'interim_dividend', N'Interim Dividend & Tax thereon ', N'DETAIL', N'PAT', NULL, 1, NULL, NULL, N''),
- (57, N'net_pat', N'Net PAT', N'KPI', N'PAT', NULL, 0, NULL, N'pat - interim_dividend', N'');
+ (57, N'net_pat', N'Net PAT', N'KPI', N'PAT', NULL, 0, NULL, N'pat - interim_dividend', N'')
+) AS s (line_order, line_key, label, row_type, section, subsection, zero_line, hardcode_key, formula, note)
+ON t.line_key = s.line_key
+WHEN MATCHED THEN UPDATE SET t.line_order = s.line_order, t.label = s.label, t.row_type = s.row_type, t.section = s.section,
+     t.subsection = s.subsection, t.zero_line = s.zero_line, t.hardcode_key = s.hardcode_key, t.formula = s.formula, t.note = s.note
+WHEN NOT MATCHED BY TARGET THEN INSERT (line_order, line_key, label, row_type, section, subsection, zero_line, hardcode_key, formula, note)
+     VALUES (s.line_order, s.line_key, s.label, s.row_type, s.section, s.subsection, s.zero_line, s.hardcode_key, s.formula, s.note)
+WHEN NOT MATCHED BY SOURCE THEN DELETE;
 
 INSERT ref.wf4_pl_inr_component (line_key, seq, section, mapping, function_code) VALUES
 (N'direct_sales_inr', 0, N'Revenue', N'Domestic', N'TBL'),
@@ -87,6 +95,10 @@ INSERT ref.wf4_pl_inr_component (line_key, seq, section, mapping, function_code)
  (N'mfg_lab', 0, N'Operating Expenses', N'Laboratory expenses', N'MANUFACTURING'),
  (N'mfg_consumables', 0, N'Operating Expenses', N'General Consumables', N'MANUFACTURING'),
  (N'mfg_admin', 0, N'Operating Expenses', N'Admin Overheads', N'MANUFACTURING'),
+ (N'mfg_admin', 1, N'Operating Expenses', N'Legal & Professional', N'MANUFACTURING'),
+ (N'mfg_admin', 2, N'Operating Expenses', N'Sales Promotlon', N'MANUFACTURING'),
+ (N'mfg_admin', 3, N'Operating Expenses', N'Travelling Expenses', N'MANUFACTURING'),
+ (N'mfg_admin', 4, N'Operating Expenses', N'Communication', N'MANUFACTURING'),
  (N'mfg_conversion', 0, N'Operating Expenses', N'Conversion Charges', N'MANUFACTURING'),
  (N'sga_manpower', 0, N'Operating Expenses', N'Manpower Cost', N'SGNA'),
  (N'sga_communication', 0, N'Operating Expenses', N'Communication', N'SGNA'),
@@ -114,10 +126,14 @@ INSERT ref.wf4_pl_inr_adjustment (line_key, seq, hardcode_key, ref_line_key, op)
  (N'direct_sales_usd', 1, NULL, N'meiji_sales', N'subtract'),
  (N'ooi_other', 0, N'adj_ay13_lakh', NULL, N'subtract'),
  (N'ooi_other', 1, N'adj_ay22_lakh', NULL, N'subtract'),
+ (N'cogs_direct', 0, N'reclass_cogs_direct_lakh', NULL, N'add'),
  (N'mfg_manpower', 0, N'manpower_reclass_lakh', NULL, N'add'),
+ (N'mfg_lab', 0, N'reclass_lab_lakh', NULL, N'add'),
  (N'mfg_admin', 0, N'adj_ay27_residual_lakh', NULL, N'subtract'),
  (N'sga_manpower', 0, N'manpower_reclass_lakh', NULL, N'subtract'),
  (N'sga_sales_promo', 0, N'sales_promotion_ic_lakh', NULL, N'subtract'),
+ (N'sga_forwarding', 0, N'reclass_forwarding_lakh', NULL, N'add'),
+ (N'sga_rd_expenses', 0, N'reclass_rd_expenses_lakh', NULL, N'add'),
  (N'depreciation', 0, N'adj_ay13_lakh', NULL, N'subtract'),
  (N'depreciation', 1, N'adj_ay33_lakh', NULL, N'subtract'),
  (N'other_non_op_income', 0, N'other_income_gl_adj_lakh', NULL, N'subtract'),
@@ -168,7 +184,7 @@ INSERT ref.wf4_budget_crosswalk (pl_inr_key, budget_row, relationship, status, b
 (N'direct_sales_inr', 3, N'1:1', N'CONFIRMED', N'PL INR!C6 = "=+''Budget 26-27''!C3"'),
  (N'direct_sales_usd', 4, N'1:1', N'CONFIRMED', N'PL INR!C7 = "=+''Budget 26-27''!C4"'),
  (N'intercompany_sales_usd', 25, N'1:1_subtotal', N'CONFIRMED', N'PL INR!C8 = "=+''Budget 26-27''!C25" (Total IC Sale = SUM(C17:C22)); consumed exactly once'),
- (N'ooi_rd', 28, N'1:1', N'AMBIGUOUS_PENDING_CLIENT', N'PL INR!C12 = "=+''Budget 26-27''!C28" (Apr-Jun); PL INR!I12 = "=+''Budget 26-27''!G28+''Budget 26-27''!G30" (July adds inter-company row 30)'),
+ (N'ooi_rd', 28, N'1:1', N'CONFIRMED', N'CONFIRMED 2026-11-23 (client). Client PL INR C12 = Budget C28 (E12 = D28, G12 = E28); from July the client adds row 30 (I12 = G28+G30, K12 = H28+H30, M12 = I28+I30) -- applied by the builder (BUDGET_EXTRA_ROWS).'),
  (N'ooi_export', 35, N'1:1', N'CONFIRMED', N'PL INR!C14 = "=+''Budget 26-27''!C35"'),
  (N'ooi_other', 37, N'1:1', N'CONFIRMED', N'PL INR!C15 = "=+''Budget 26-27''!C37"'),
  (N'cogs_direct', 43, N'1:1', N'CONFIRMED', N'PL INR!C23 = "=+''Budget 26-27''!C43" (IC COGS - Med India)'),

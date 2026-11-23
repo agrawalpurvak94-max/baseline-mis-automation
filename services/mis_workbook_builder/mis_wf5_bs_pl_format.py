@@ -520,7 +520,28 @@ def _write_bs_pl_format(wb, fmt, line_defs_by_key: dict, row_of: dict, pl_inr_li
     ws.set_column(LABEL_COL, LABEL_COL, 45)
     ws.set_column(2, col - 1, 16)
     ws.freeze_panes(0, 2)
+    # Client feedback 2026-11-23 (item 4): show only the months the engine has processed -- April..<current month> -- and
+    # hide the later months' blocks. After an August run: April, May, June, July, August are visible. The style profile
+    # (taken from the client's multi-year sheet) hides D:BT, which hid April itself, so visibility is stated explicitly.
+    hidden_cols, visible_cols = bs_pl_format_columns(fiscal_year_periods, current_period)
+    if hasattr(type(ws), "force_visible"):
+        ws.force_visible(visible_cols)
+        ws.force_hidden(hidden_cols)
     return ws
+
+
+LAST_HIDDEN_COL0 = 120          # the style profile (the client's multi-year sheet) has columns out to ~DE; everything past the processed months is hidden
+
+
+def bs_pl_format_columns(fiscal_year_periods: list[str], current_period: str) -> tuple[list[int], list[int]]:
+    """(hidden, visible) 0-indexed columns. Month block i = USD'K, INR'lakh and a spacer, starting at column D (index 3). A block is
+    visible when its month is not after `current_period`; EVERY column after the last visible block (up to LAST_HIDDEN_COL0) is hidden, whether or
+    not this build wrote a block there -- the profile has stray columns of its own there (found live: U stayed visible). A current period that
+    is not in the list (should not happen) leaves every block visible rather than hiding data."""
+    last = fiscal_year_periods.index(current_period) if current_period in fiscal_year_periods else len(fiscal_year_periods) - 1
+    visible = [3 + 3 * i + j for i in range(last + 1) for j in range(3)]
+    hidden = list(range(max(visible) + 1, LAST_HIDDEN_COL0))
+    return hidden, visible
 
 
 def _pl_usd_rate_cell_ref(fiscal_year_periods: list[str], period: str) -> str:

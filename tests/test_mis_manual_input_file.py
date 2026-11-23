@@ -124,4 +124,11 @@ class TestTheTwoRequiredListsAgree:
         assert mif.REQUIRED_KEYS == set(me.LABELS)
 
     def test_optional_prefixes_match_the_sql_loader(self):
-        assert mif.OPTIONAL_PREFIXES == ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:")
+        assert mif.OPTIONAL_PREFIXES == ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_")
+
+    def test_typed_reclass_keys_match_the_builder_and_are_optional(self):
+        import mis_wf6a_manual_entries as me
+        assert mif.RECLASS_KEYS == frozenset(me.RECLASS_LABELS)
+        assert not (mif.RECLASS_KEYS & mif.REQUIRED_KEYS) and not (set(me.RECLASS_LABELS) & me.REQUIRED)
+        assert all(mif.key_problem(k) is None for k in mif.RECLASS_KEYS)
+        assert mif.key_problem("reclass_other_lakh") == "unknown typed-reclass key"

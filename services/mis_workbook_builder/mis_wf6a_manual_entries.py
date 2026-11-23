@@ -69,7 +69,8 @@ def catalogue(current_period: str, plants: list | None = None, periods: list | N
     out = []
     for key, p in poc.items():
         out.append({"skey": key, "speriod": current_period, "label": p.get("label") or key, "unit": "INR lakh", "kind": "YTD",
-                    "default": float(p.get("value") or 0.0), "group": "A. Amounts entered by Finance - year to date",
+                    "default": float(p.get("value") or 0.0),
+                    "group": "A2. Typed reclasses - year to date (optional)" if key in RECLASS_LABELS else "A. Amounts entered by Finance - year to date",
                     "purpose": f"{p.get('reason') or ''} Source: {p.get('source') or ''}".strip()})
     if plants:
         for key, nm in (("cogs_rmpm", "RM PM"), ("cogs_other", "Other COGS")):
@@ -100,6 +101,14 @@ LABELS = {
     "adj_ay27_residual_lakh": ("Reclass of asset-sale loss/disposal - Dr Non-Operational Income (Cr Loss on sale of asset)", "Cumulative YTD. Client sheet AX27. Lands on Extraordinary Expenses."),
     "adj_ay33_lakh": ("Reclass row 33 (unlabelled in the client sheet)", "Cumulative YTD. Client sheet AX33 (blank in April-August: enter 0)."),
     "other_income_gl_adj_lakh": ("Other income GL adjustment (PL INR AT71)", "Cumulative YTD. Client sheet AT71 (0 in April-August)."),
+}
+# Typed reclasses (client 2026-11-23): amounts the client types into the AT formula of four lines (Aug/Sep 2026). OPTIONAL: blank = 0, so every earlier
+# month's input set stays valid. Cumulative YTD, ADDED to the line (a negative number reduces it).
+RECLASS_LABELS = {
+    "reclass_cogs_direct_lakh": ("Reclass on Direct COGS", "Cumulative YTD, INR lakh, ADDED to PL INR 'Direct' (COGS). Negative reduces it. Client sheet AT23 (Aug/Sep 2026: -37.55)."),
+    "reclass_lab_lakh": ("Reclass on Laboratory expenses", "Cumulative YTD, INR lakh, ADDED to PL INR 'Laboratory expenses'. Client sheet AT34 (Sep 2026: -50)."),
+    "reclass_forwarding_lakh": ("Reclass on Forwarding / Distribution", "Cumulative YTD, INR lakh, ADDED to PL INR 'Forwarding / Distribution'. Client sheet AT50 (Aug/Sep 2026: +75.1)."),
+    "reclass_rd_expenses_lakh": ("Reclass on R & D Expenses", "Cumulative YTD, INR lakh, ADDED to PL INR 'R & D Expenses'. Client sheet AT52 (Aug 2026: -37.55; Sep 2026: +12.45)."),
 }
 REQUIRED = set(LABELS)                 # every one of these must be entered (0 when there is none); cogs/japan/re-allocation may be blank
 
@@ -154,6 +163,19 @@ def plan(wf4p: dict, plants: list | None = None) -> dict:
                      "amount": val, "status": stat, "skey": key, "speriod": cur, "unit": "INR lakh", "mand": "Yes",
                      "purpose": why, "feeds": _feeds(key, defs), "key": key})
         r += 1
+    if any(k in poc for k in RECLASS_LABELS):
+        r += 1
+        rows.append({"r": r, "kind": "section", "text": f"A2. Typed reclasses - year to date ({_period_label(cur) if cur else ''}) - optional; amounts the client types into a line's own formula (blank = 0)"})
+        r += 1
+        for key in [k for k in RECLASS_LABELS if k in poc]:
+            addr = f"'{SHEET}'!$C${r}"
+            val, stat = _resolve(saved, cur, key)
+            refs[f"hardcode:{key}"] = (addr, float(val or 0.0))
+            lbl, why = RECLASS_LABELS[key]
+            rows.append({"r": r, "kind": "input", "item": lbl, "period": f"YTD to {_period_label(cur) if cur else ''}",
+                         "amount": val, "status": stat, "skey": key, "speriod": cur, "unit": "INR lakh", "mand": "No",
+                         "purpose": why, "feeds": _feeds(key, defs), "key": key})
+            r += 1
     r += 1
     rows.append({"r": r, "kind": "section", "text": "B. Monthly exchange rates (INR per USD) - used by PL USD and BS PL Format"})
     r += 1

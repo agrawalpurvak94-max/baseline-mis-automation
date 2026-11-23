@@ -94,11 +94,16 @@ CMPL_HEADER = ["CoCd", "GL", "Short Text", "Main grouping", "Grouping",
 CMPL_FIRST_DATA_ROW = 3          # title row 1, header row 2, data row 3+ (this project's own convention)
 
 FUNCTION_UNITS = {
-    "MANUFACTURING": ["1410", "1130", "1700", "1170", "1180"],
+    # 2026-11-23 (OQ-P2-02 resolved by the owner: follow the client): the five units the Google config called dormant
+    # (1120, 1150, 1460, 1715, 1799) are Manufacturing -- the client's G = SUM(L:S)+SUM(X:Y) covers every unit L..S.
+    "MANUFACTURING": ["1410", "1120", "1130", "1150", "1460", "1700", "1715", "1799", "1170", "1180"],
     "SGNA": ["1000", "1010", "1900", "1910"],
     "RD": ["1510"],
 }
 RD_OVERRIDE_MAPPING = "R & D Expenses"
+# Groupings the client puts 100% in SGNA on their Current month PL (F = SUM(L:Z), G = 0, H = 0 -- GL 6100100 and 6101120, read from their
+# April-September 2026 workbooks); the engine split part of GL 6100100 into Manufacturing before 2026-11-23.
+ALL_SGNA_MAPPINGS = {"Sales Promotlon"}
 
 # GL-level function-split overrides (client feedback 2026-11-20, OBR-10/OBR-11/OBR-11B): the client
 # hand-overrides the SGNA/Manufacturing/R&D split for these two specific GLs in their own "Current
@@ -183,7 +188,159 @@ def _write_raw_tb(wb, fmt, raw_rows: list[dict], unit_order: list[str]):
     return ws
 
 
-def _write_budget(wb, fmt, budget_rows: list[dict], budget_cells: list[dict] | None = None):
+BUDGET_MONTH_COLS = (3, 4, 5, 7, 8, 9, 11, 12, 13, 15, 16, 17)   # C D E | G H I | K L M | O P Q (1-indexed); F/J/N/R are quarters
+# Lines the client leaves visible although they are zero in every month (read from their own Budget file and all six MIS
+# workbooks, 2026-11-23): FE Revaluation loss (it feeds PL INR 'FE') and Minority Interest. Matched on label, not row number.
+BUDGET_ALWAYS_VISIBLE = {"fe revaluation loss", "minority lnterest", "minority interest"}
+
+
+def budget_hidden_rows(budget_cells: list[dict], current_k: int | None) -> list[int]:
+    """1-indexed Budget rows to hide (client feedback 2026-11-23, item 3: 'engine should hide the rows the input file has hidden').
+    The staged copy of the upload carries values only, never its hidden flags, so the flags are re-derived by the rule the client's
+    own workbooks follow -- checked against their Budget file and all six MIS workbooks (April-September 2026, every row):
+
+      a row is hidden when it is a number line (it has numeric month cells), EVERY month from April up to the reporting month is zero,
+      and it is not one of the two lines the client keeps visible although zero (BUDGET_ALWAYS_VISIBLE).
+
+    Section headers (no numbers) are never hidden. A line that gains a value in a month up to the reporting month is shown from that
+    month -- exactly what the client does with 'R & D Income - IC - Med Plc' (row 30), hidden in April-June and visible from July.
+    current_k = fiscal month index of the reporting month (April = 0); None = judge on the whole year."""
+    last = len(BUDGET_MONTH_COLS) - 1 if current_k is None else max(0, min(int(current_k), len(BUDGET_MONTH_COLS) - 1))
+    elapsed = set(BUDGET_MONTH_COLS[: last + 1])
+    values, label = {}, {}
+    for cell in budget_cells or []:
+        r, c, v = int(cell["r"]), int(cell["c"]), cell.get("v")
+        if r < 3:
+            continue
+        if c == 2:
+            label[r] = str(v).strip().casefold() if v is not None else ""
+        elif c in BUDGET_MONTH_COLS:
+            try:
+                values.setdefault(r, {})[c] = float(str(v).strip().replace(",", ""))
+            except (TypeError, ValueError):
+                pass
+    hidden = []
+    for r, by_col in sorted(values.items()):
+        if not label.get(r) or label[r] in BUDGET_ALWAYS_VISIBLE:     # an unlabelled row is spacing, never a hidden line
+            continue
+        if all(abs(by_col.get(c, 0.0)) < 1e-9 for c in elapsed):
+            hidden.append(r)
+    return hidden
+
+
+def apply_budget_format(ws, budget_format: dict, budget_cells: list[dict], current_k: int | None) -> str:
+    """Make the Budget tab follow the UPLOADED sheet's own formatting (client, 2026-11-23: "the upload file is the holy grail of truth").
+    `budget_format` is what the Finance UI read from the upload when the run started (tools/mis_tester_ui/budget_format.py -> ctl.budget_sheet_format):
+      {"hidden_rows": [..], "row_heights": {"1": 15.75}, "cols": [{"min":1,"max":1,"width":9,"hidden":false,"level":0}], "tab_rgb": "RRGGBB"|null}
+    Hidden rows are exactly the upload's. Without a captured format (older runs) the zero-row rule `budget_hidden_rows` is the fallback.
+    Returns "upload" or "rule" -- which of the two decided the hidden rows."""
+    fmtj = budget_format if isinstance(budget_format, dict) else {}
+    has_flags = isinstance(fmtj.get("hidden_rows"), list)
+    hide = [int(r) - 1 for r in fmtj["hidden_rows"]] if has_flags else [r - 1 for r in budget_hidden_rows(budget_cells, current_k)]
+    if hasattr(type(ws), "force_hidden_rows"):
+        ws.force_hidden_rows(hide)
+    else:                                       # plain worksheet (no customer profile registered)
+        for r0 in hide:
+            ws.set_row(r0, None, None, {"hidden": True})
+    if has_flags:
+        for r, h in (fmtj.get("row_heights") or {}).items():
+            if hasattr(type(ws), "force_row"):
+                ws.force_row(int(r) - 1, height=float(h))
+            else:
+                ws.set_row(int(r) - 1, float(h))
+        for spec in fmtj.get("cols") or []:
+            for c in range(int(spec["min"]), min(int(spec["max"]), 40) + 1):      # the sheet uses A..U; the tail 22..16384 is just the default
+                if hasattr(type(ws), "force_col"):
+                    ws.force_col(c - 1, width=float(spec["width"]) if spec.get("width") is not None else None,
+                                 level=int(spec.get("level") or 0), hidden=bool(spec.get("hidden")))
+        if fmtj.get("tab_rgb"):
+            ws.set_tab_color("#" + str(fmtj["tab_rgb"]).lstrip("#"))
+    return "upload" if has_flags else "rule"
+
+
+_BORDER = {"thin": 1, "medium": 2, "dashed": 3, "dotted": 4, "thick": 5, "double": 6, "hair": 7, "mediumDashed": 8, "dashDot": 9,
+           "mediumDashDot": 10, "dashDotDot": 11, "mediumDashDotDot": 12, "slantDashDot": 13}
+
+
+def _xlsxwriter_format(wb, st: dict):
+    """One captured cell style (tools/mis_tester_ui/budget_format.py) -> an xlsxwriter format."""
+    f = {}
+    font = st.get("font") or {}
+    if font.get("name"):
+        f["font_name"] = font["name"]
+    if font.get("size"):
+        f["font_size"] = font["size"]
+    for k, key in (("bold", "bold"), ("italic", "italic"), ("underline", "underline")):
+        if font.get(k):
+            f[key] = 1
+    if font.get("color"):
+        f["font_color"] = "#" + font["color"]
+    if st.get("fill"):
+        f["bg_color"] = "#" + st["fill"]
+        f["pattern"] = 1
+    if st.get("numfmt") and st["numfmt"] != "General":
+        f["num_format"] = st["numfmt"]
+    for side in ("left", "right", "top", "bottom"):
+        b = (st.get("border") or {}).get(side)
+        if b in _BORDER:
+            f[side] = _BORDER[b]
+    al = st.get("align") or {}
+    h = {"center": "center", "left": "left", "right": "right", "centerContinuous": "center_across", "fill": "fill", "justify": "justify"}.get(al.get("h"))
+    if h:
+        f["align"] = h
+    v = {"center": "vcenter", "top": "top", "bottom": "bottom", "justify": "vjustify"}.get(al.get("v"))
+    if v:
+        f["valign"] = v
+    if al.get("wrap"):
+        f["text_wrap"] = 1
+    if al.get("indent"):
+        f["indent"] = al["indent"]
+    return wb.add_format(f)
+
+
+def _write_budget_exact(wb, ws, budget_cells: list[dict], budget_format: dict) -> None:
+    """The Budget tab as the uploaded sheet: every cell with the upload's own font / fill / number format / borders / alignment, and its own formulas
+    (e.g. F3 = SUM(C3:E3)) with the staged value as the cached result; cells outside the staged A..S region (e.g. column U) from the capture."""
+    styles = budget_format["styles"]
+    cell_styles = budget_format["cell_styles"]
+    formulas = budget_format.get("formulas") or {}
+    cache: dict[int, object] = {}
+
+    def fmt_of(r1: int, c1: int):
+        idx = cell_styles.get(f"{r1},{c1}")
+        if idx is None:
+            return None
+        if idx not in cache:
+            cache[idx] = _xlsxwriter_format(wb, styles[idx])
+        return cache[idx]
+
+    staged = {}
+    for cell in budget_cells:
+        raw = cell["v"]
+        s = str(raw).strip() if raw is not None else ""
+        try:
+            val = float(s.replace(",", ""))
+        except (TypeError, ValueError):
+            val = s
+        staged[(int(cell["r"]), int(cell["c"]))] = val
+    done = set()
+    for (r1, c1), val in staged.items():
+        done.add((r1, c1))
+        f = formulas.get(f"{r1},{c1}")
+        ws.write_exact(r1 - 1, c1 - 1, val, fmt_of(r1, c1), formula=f if (f and isinstance(val, float)) else None)
+    for key in cell_styles:                                    # styled cells that carry no value (borders / fills)
+        r1, c1 = (int(x) for x in key.split(","))
+        if (r1, c1) not in done:
+            done.add((r1, c1))
+            ws.write_exact(r1 - 1, c1 - 1, None, fmt_of(r1, c1))
+    for e in budget_format.get("extra_cells") or []:           # outside the staged region
+        r1, c1 = int(e["r"]), int(e["c"])
+        ws.write_exact(r1 - 1, c1 - 1, e.get("v"), fmt_of(r1, c1), formula=e.get("f"))
+    ws.claim_all_cells()
+
+
+def _write_budget(wb, fmt, budget_rows: list[dict], budget_cells: list[dict] | None = None, current_k: int | None = None,
+                  budget_format: dict | None = None):
     """budget_rows: [{row_no, label, values:[17 floats/None in C..S order]}].
 
     budget_cells (customer feedback 2026-11-18 #7, "Budget should be a copy paste from the upload sheet"): when given --
@@ -195,6 +352,12 @@ def _write_budget(wb, fmt, budget_rows: list[dict], budget_cells: list[dict] | N
     # own budget workbook carries whole-number amounts; use the integer accounting format here, not the 4dp one
     # every other sheet's SUMIFS-driven money cells use.
     money_fmt = fmt.get("money_int") or fmt["money"]
+    exact = bool(budget_cells and isinstance(budget_format, dict) and budget_format.get("styles") and budget_format.get("cell_styles")
+                 and hasattr(type(ws), "write_exact"))
+    if budget_cells and exact:
+        _write_budget_exact(wb, ws, budget_cells, budget_format)
+        ws.budget_format_source = apply_budget_format(ws, budget_format, budget_cells, current_k)
+        return ws
     if budget_cells:
         for cell in budget_cells:
             r0, c0, v = int(cell["r"]) - 1, int(cell["c"]) - 1, cell["v"]
@@ -207,6 +370,7 @@ def _write_budget(wb, fmt, budget_rows: list[dict], budget_cells: list[dict] | N
             except (TypeError, ValueError):
                 ws.write_string(r0, c0, s)
         ws.freeze_panes(BUDGET_HEADER_ROW, 0)
+        ws.budget_format_source = apply_budget_format(ws, budget_format or {}, budget_cells, current_k)
         return ws
     fmtprofile.apply_standard_columns(ws, label_col_idx=1, spacer_col_idx=0,
                                       data_col_start=2, data_col_end=18)
@@ -272,6 +436,7 @@ def _write_current_month_pl(wb, fmt, facts: list[dict], unit_order: list[str], r
 
         is_opex = f["op_main"] == "Expenses"
         is_rd_override = is_opex and f["op_mapping"] == RD_OVERRIDE_MAPPING
+        is_all_sgna = is_opex and f["op_mapping"].strip() in ALL_SGNA_MAPPINGS
 
         def unit_sum_formula(cols):
             if not cols:
@@ -291,17 +456,17 @@ def _write_current_month_pl(wb, fmt, facts: list[dict], unit_order: list[str], r
             ws.write_number(r0, 6, 0.0)
             ws.write_formula(r0, 7, f"=({unit_sum_formula(mfg_cols + sgna_cols + rd_cols)})/{LAKH_DIVISOR}", fmt["money"],
                             round(f["sgna"] + f["manufacturing"] + f["rd"], 6))
+        elif is_all_sgna or is_gl_full_to_sgna:
+            # Sales Promotion (client rule) / OBR-11: every unit lands in SGNA (client Current month PL!F=SUM(L:Z), G=0, H=0)
+            ws.write_formula(r0, 5, f"=({unit_sum_formula(mfg_cols + sgna_cols + rd_cols)})/{LAKH_DIVISOR}", fmt["money"],
+                            round(f["sgna"] + f["manufacturing"] + f["rd"], 6))
+            ws.write_number(r0, 6, 0.0)
+            ws.write_number(r0, 7, 0.0)
         elif is_gl_sgna_to_rd:
             # OBR-10: SGNA moves entirely to R&D; Manufacturing untouched (client Current month PL!F=SUM(T:W)*0, H=Z+SUM(T:W))
             ws.write_number(r0, 5, 0.0)
             ws.write_formula(r0, 6, f"=({unit_sum_formula(mfg_cols)})/{LAKH_DIVISOR}", fmt["money"], round(f["manufacturing"], 6))
             ws.write_formula(r0, 7, f"=({unit_sum_formula(rd_cols + sgna_cols)})/{LAKH_DIVISOR}", fmt["money"], round(f["rd"], 6))
-        elif is_gl_full_to_sgna:
-            # OBR-11/OBR-11B: Manufacturing AND R&D move entirely to SGNA (client Current month PL!F=SUM(L:Z), G=0, H=0)
-            ws.write_formula(r0, 5, f"=({unit_sum_formula(mfg_cols + sgna_cols + rd_cols)})/{LAKH_DIVISOR}", fmt["money"],
-                            round(f["sgna"] + f["manufacturing"] + f["rd"], 6))
-            ws.write_number(r0, 6, 0.0)
-            ws.write_number(r0, 7, 0.0)
         else:
             ws.write_formula(r0, 5, f"=({unit_sum_formula(sgna_cols)})/{LAKH_DIVISOR}", fmt["money"], round(f["sgna"], 6))
             ws.write_formula(r0, 6, f"=({unit_sum_formula(mfg_cols)})/{LAKH_DIVISOR}", fmt["money"], round(f["manufacturing"], 6))

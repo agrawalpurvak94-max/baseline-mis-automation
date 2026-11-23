@@ -356,13 +356,12 @@ def _usd_rate_plan(job: dict) -> None:
     elif entered:
         plan["use"] = entered
         v["info"].append(f"USD rate for {job['period']}: {entered} (entered by you); this run locks it for this month.")
-    elif param not in (None, ""):
-        plan["use"] = param
-        v["warnings"].append(f"No USD rate is recorded for {job['period']} yet. This run will lock it at the current "
-                             f"rate on file, {param}. If that is not right, go back and enter the correct USD rate.")
     else:
+        # client decision 2026-11-23: the USD rate is MANDATORY for a month that has no locked rate yet -- the engine never falls back to
+        # a rate left on file (the earlier test values 89/93 ended up in the client's PL USD that way).
         plan["use"] = None
-        v["info"].append("No USD rate is available; the PL USD sheet is not built (by design, never a made-up rate).")
+        v["errors"].append(f"Enter the USD rate for {job['period']}. It is required (no rate is locked for this month yet) and the engine "
+                           "never uses a rate left on file.")
     job["usd_rate_plan"] = plan
 
 
@@ -559,6 +558,25 @@ def ensure_manual_set(job: dict) -> dict:
     job.setdefault("lineage", {})["manual_input_set_id"] = int(row["set_id"])
     job["manual"] = {"set_id": int(row["set_id"]), "origin": row.get("origin"), "carried_from": row.get("carried_from")}
     return row
+
+
+def record_budget_format(job: dict) -> None:
+    """Records the UPLOADED Budget sheet's formatting (hidden rows, outline levels, widths, row heights, tab colour) for this run's period, so the
+    Budget tab of the workbook is a replica of the upload (client feedback 2026-11-23). Never blocks a run: if the upload cannot be read the builder
+    falls back to its zero-row rule and the log says so."""
+    import budget_format
+    try:
+        who, _basis = actor()
+        rec = budget_format.record(sql_call, job, who)
+    except Exception as e:  # noqa: BLE001
+        log(job, f"Budget formatting of the upload could not be recorded ({' '.join(str(a) for a in e.args)[-200:]}); the Budget tab uses the zero-row rule instead.")
+        return
+    if rec is None:
+        log(job, "Budget formatting: no readable Budget upload found; the Budget tab uses the zero-row rule instead.")
+        return
+    job.setdefault("lineage", {})["budget_format_id"] = rec["format_id"]
+    log(job, f"Budget formatting of the upload recorded (record {rec['format_id']}, {'new' if rec['created'] else 'unchanged'}): "
+             f"{len(rec['hidden_rows'])} hidden row(s) will be hidden in the workbook's Budget tab.")
 
 
 def _record_input(job: dict, role: str, label: str, original_name: str, b: bytes) -> str:
@@ -1260,6 +1278,7 @@ def _run(job_id: str) -> None:
             save_job(job)
             log(job, f"Manual Entries for {job['period']}: '{mu['filename']}' " + (f"is already stored as input set {mu['set_id']}; reused."
                 if mu.get("reused") else f"saved as new input set {mu['set_id']} ({mu.get('history_count', 0)} earlier-month Sales Register entries kept from SQL)."))
+        record_budget_format(job)
         mi = ensure_manual_set(job)
         if mi.get("origin") == "CARRIED_FORWARD":
             log(job, f"Manual Entries for {job['period']}: input set {mi['set_id']}, values carried forward from "

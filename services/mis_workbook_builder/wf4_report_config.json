@@ -28,11 +28,16 @@
   ],
   "tbcm_unit_first_col_letter": "L",
   "function_units": {
-    "$comment": "Cost-centre / profit-centre sets for the SGNA / Manufacturing / R&D function split (docs/workbook/02-formula-audit.md Layer 2a). Dormant/excluded units 1120,1150,1460,1715,1799 are DROPPED from the split.",
+    "$comment": "Cost-centre / profit-centre sets for the SGNA / Manufacturing / R&D function split (docs/workbook/02-formula-audit.md Layer 2a). CHANGED 2026-11-23 (owner decision, OQ-P2-02 resolved): units 1120,1150,1460,1715,1799 are NO LONGER dropped -- the client Current month PL puts them in Manufacturing (G = SUM(L:S)+SUM(X:Y)) and its TB check (PL INR AT101) is 0 only that way.",
     "MANUFACTURING": [
       "1410",
+      "1120",
       "1130",
+      "1150",
+      "1460",
       "1700",
+      "1715",
+      "1799",
       "1170",
       "1180"
     ],
@@ -45,12 +50,9 @@
     "RD": [
       "1510"
     ],
-    "DROP": [
-      "1120",
-      "1150",
-      "1460",
-      "1715",
-      "1799"
+    "DROP": [],
+    "all_sgna_mappings": [
+      "Sales Promotlon"
     ],
     "rd_expenses_override_mapping": "R & D Expenses"
   },
@@ -139,6 +141,38 @@
       "reason": "Meiji sales is not in the POC pipeline; controlled POC value. Nets out of Total Income (client AT10 = SUM(AT6:AT9); AT7 = -GETPIVOTDATA(Exports) - AT8 - AT9), so it is subtracted from Direct Sales USD and shown on the Meiji line - net zero on Total Sales / PAT.",
       "future_production_source": "Ledger",
       "status": "Temporary POC assumption; EXECUTED WF-6 Trial Configuration override (config default 817 was NOT what produced the accepted output); do NOT derive; disclosed in WF-4 Review"
+    },
+    "reclass_cogs_direct_lakh": {
+      "value": 0.0,
+      "label": "Reclass on Direct COGS (typed adjustment)",
+      "source": "Client MIS PL INR AT23 (e.g. -37.55 in Aug/Sep 2026)",
+      "reason": "The client types this amount straight into the line's own formula (e.g. '...-37.55'); it is a cumulative year-to-date INR-lakh amount ADDED to the line (a negative number reduces it). 0 when there is none. Owner decision 2026-11-23: enter it on the Manual Entries tab.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "reclass_lab_lakh": {
+      "value": 0.0,
+      "label": "Reclass on Laboratory expenses (typed adjustment)",
+      "source": "Client MIS PL INR AT34 (e.g. -50 in Sep 2026)",
+      "reason": "The client types this amount straight into the line's own formula (e.g. '...-37.55'); it is a cumulative year-to-date INR-lakh amount ADDED to the line (a negative number reduces it). 0 when there is none. Owner decision 2026-11-23: enter it on the Manual Entries tab.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "reclass_forwarding_lakh": {
+      "value": 0.0,
+      "label": "Reclass on Forwarding / Distribution (typed adjustment)",
+      "source": "Client MIS PL INR AT50 (e.g. +75.1 in Aug/Sep 2026)",
+      "reason": "The client types this amount straight into the line's own formula (e.g. '...-37.55'); it is a cumulative year-to-date INR-lakh amount ADDED to the line (a negative number reduces it). 0 when there is none. Owner decision 2026-11-23: enter it on the Manual Entries tab.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "reclass_rd_expenses_lakh": {
+      "value": 0.0,
+      "label": "Reclass on R & D Expenses (typed adjustment)",
+      "source": "Client MIS PL INR AT52 (e.g. -37.55 Aug, +12.45 Sep 2026)",
+      "reason": "The client types this amount straight into the line's own formula (e.g. '...-37.55'); it is a cumulative year-to-date INR-lakh amount ADDED to the line (a negative number reduces it). 0 when there is none. Owner decision 2026-11-23: enter it on the Manual Entries tab.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
     }
   },
   "budget_ytd_months": [
@@ -243,7 +277,7 @@
         "budget_rows": [
           28
         ],
-        "budget_status": "AMBIGUOUS_PENDING_CLIENT",
+        "budget_status": "CONFIRMED",
         "ambiguity_id": "PL12-JULY"
       },
       {
@@ -358,7 +392,13 @@
         "budget_rows": [
           43
         ],
-        "note": "ALL operational Main grouping = Cogs GLs, INCLUDING 'Contra' (client-confirmed, decisions section 1)."
+        "note": "ALL operational Main grouping = Cogs GLs, INCLUDING 'Contra' (client-confirmed, decisions section 1).",
+        "adjustments": [
+          {
+            "hardcode": "reclass_cogs_direct_lakh",
+            "op": "add"
+          }
+        ]
       },
       {
         "key": "cogs_ic_purchases",
@@ -473,6 +513,12 @@
         ],
         "budget_rows": [
           54
+        ],
+        "adjustments": [
+          {
+            "hardcode": "reclass_lab_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -503,6 +549,26 @@
             "section": "Operating Expenses",
             "mapping": "Admin Overheads",
             "function": "MANUFACTURING"
+          },
+          {
+            "section": "Operating Expenses",
+            "mapping": "Legal & Professional",
+            "function": "MANUFACTURING"
+          },
+          {
+            "section": "Operating Expenses",
+            "mapping": "Sales Promotlon",
+            "function": "MANUFACTURING"
+          },
+          {
+            "section": "Operating Expenses",
+            "mapping": "Travelling Expenses",
+            "function": "MANUFACTURING"
+          },
+          {
+            "section": "Operating Expenses",
+            "mapping": "Communication",
+            "function": "MANUFACTURING"
           }
         ],
         "adjustments": [
@@ -514,7 +580,7 @@
         "budget_rows": [
           55
         ],
-        "note": "Client PL INR!AT36 also applies '- AY27' (the 18.59 L residual is reclassed FROM Manufacturing Admin Overheads TO the Extraordinary Expenses line - net zero on PAT). The client's additional 'Mapping!D15/D16/D18/D9' cross-references are NOT reproduced (structure unknown; see review items)."
+        "note": "Client PL INR!AT36 also applies '- AY27' (the 18.59 L residual is reclassed FROM Manufacturing Admin Overheads TO the Extraordinary Expenses line - net zero on PAT). Client formula (identical in every month Apr-Sep 2026): =SUMIF(Mapping!B6:B18,'Admin Overheads',Mapping!D6:D18)/100000 + Mapping!D15 + D16 + D18 + D9 (/100000) - AX27. Mapping rows 9/15/16/18 are Legal & Professional / Sales Promotlon / Travelling Expenses / Communication and column D is the Manufacturing share, so the Manufacturing share of every grouping that has no Manufacturing line of its own is folded into Manufacturing Admin Overheads (resolved 2026-11-23 from the client's April V2 Mapping sheet; it is what makes the client's TB check cell AT101 equal 0)."
       },
       {
         "key": "mfg_conversion",
@@ -749,7 +815,13 @@
         "budget_rows": [
           71
         ],
-        "note": "Client PL INR!AT50 = SGNA(Forwarding/Distribution) + MANUFACTURING(Forwarding/Distribution)."
+        "note": "Client PL INR!AT50 = SGNA(Forwarding/Distribution) + MANUFACTURING(Forwarding/Distribution).",
+        "adjustments": [
+          {
+            "hardcode": "reclass_forwarding_lakh",
+            "op": "add"
+          }
+        ]
       },
       {
         "key": "sga_rd_expenses",
@@ -767,7 +839,13 @@
         "budget_rows": [
           72
         ],
-        "note": "Client PL INR!AT52 = GETPIVOTDATA('Sum of R & D','Mapping '!$A$4) = the WHOLE R & D function column for Operating Expenses (the R&D-Centre / profit-centre-1510 spend of EVERY expense mapping), not only the 'R & D Expenses' operational mapping. mapping:'*' sums the RD function across all Operating Expenses facts (docs/testing/wf4-operating-expense-tbl-forensic.md)."
+        "note": "Client PL INR!AT52 = GETPIVOTDATA('Sum of R & D','Mapping '!$A$4) = the WHOLE R & D function column for Operating Expenses (the R&D-Centre / profit-centre-1510 spend of EVERY expense mapping), not only the 'R & D Expenses' operational mapping. mapping:'*' sums the RD function across all Operating Expenses facts (docs/testing/wf4-operating-expense-tbl-forensic.md).",
+        "adjustments": [
+          {
+            "hardcode": "reclass_rd_expenses_lakh",
+            "op": "add"
+          }
+        ]
       },
       {
         "key": "sga_subtotal",
@@ -1068,9 +1146,9 @@
         ],
         "relationship": "1:1",
         "period_scope": "ALL",
-        "status": "AMBIGUOUS_PENDING_CLIENT",
+        "status": "CONFIRMED",
         "ambiguity_id": "PL12-JULY",
-        "basis": "PL INR!C12 = \"=+'Budget 26-27'!C28\" (Apr-Jun); PL INR!I12 = \"=+'Budget 26-27'!G28+'Budget 26-27'!G30\" (July adds inter-company row 30)"
+        "basis": "CONFIRMED 2026-11-23 (client). Client PL INR C12 = Budget C28 (E12 = D28, G12 = E28); from July the client adds row 30 (I12 = G28+G30, K12 = H28+H30, M12 = I28+I30) -- applied by the builder (BUDGET_EXTRA_ROWS)."
       },
       {
         "pl_inr_key": "ooi_export",

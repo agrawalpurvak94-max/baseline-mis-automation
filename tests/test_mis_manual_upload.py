@@ -351,7 +351,7 @@ class TestTemplate:
 def _submission(env, period="2026-11", name="Nov.xlsx", data=None, mode="direct"):
     """a submission as the form creates it: new job + the optional Manual Entries file attached (CHECKED, not yet saved)"""
     y, m = int(period[:4]), int(period[5:])
-    job = pipeline.new_job(mode, y, m)
+    job = pipeline.new_job(mode, y, m, "90")
     pipeline.attach_manual(job, name, _filled(period) if data is None else data)
     pipeline.save_job(job)
     return job

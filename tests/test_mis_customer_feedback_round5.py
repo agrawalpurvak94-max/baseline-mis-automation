@@ -96,8 +96,8 @@ class TestATFromMappingPivots:
     def test_shortcuts_whole_main_grouping_and_grand_total(self, built):
         f, _ = built
         ws = f["PL INR "]
-        assert ws["AT23"].value == "=(GETPIVOTDATA(\"TBL\",'Mapping '!$R$4,\"Main grouping\",\"Cogs\"))"      # Direct = whole Cogs
-        assert ws["AT52"].value == "=(GETPIVOTDATA(\"R & D\",'Mapping '!$A$4))"                                # R & D = pivot grand total
+        assert ws["AT23"].value == "=(GETPIVOTDATA(\"TBL\",'Mapping '!$R$4,\"Main grouping\",\"Cogs\"))+'Manual Entries'!$C$17"      # Direct = whole Cogs + the typed reclass cell (A2, 2026-11-23)
+        assert ws["AT52"].value.startswith("=(GETPIVOTDATA(\"R & D\",'Mapping '!$A$4))+'Manual Entries'!")   # R & D = pivot grand total + typed reclass
 
     def test_multi_pair_line_sums_one_term_per_pair(self, built):
         f, _ = built

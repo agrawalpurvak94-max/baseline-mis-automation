@@ -46,11 +46,11 @@ def main() -> None:
     out.append("DELETE ref.wf4_pl_inr_component;")
     out.append("DELETE ref.wf4_budget_crosswalk;")
     out.append("DELETE ref.wf4_budget_not_consumed;")
-    out.append("DELETE ref.wf4_pl_inr_line;")
+    out.append("-- The line table is UPSERTED, not deleted and re-inserted: calc.wf4_pl_inr_result references line_key (FK_wf4_plinr_line), so once any")
+    out.append("-- run exists a plain DELETE fails (found 2026-11-23, the first time R__14 was re-applied after the initial release).")
     out.append("")
 
-    out.append("INSERT ref.wf4_pl_inr_line (line_order, line_key, label, row_type, section, subsection, "
-               "zero_line, hardcode_key, formula, note) VALUES")
+    out.append("MERGE ref.wf4_pl_inr_line AS t USING (VALUES")
     rows = []
     for i, lc in enumerate(lines_cfg):
         rows.append("(%d, %s, %s, %s, %s, %s, %s, %s, %s, %s)" % (
@@ -60,7 +60,14 @@ def main() -> None:
             sql_str(lc.get("hardcode") if not lc.get("components") else None),
             sql_str(lc.get("formula")), sql_str(lc.get("note", "")),
         ))
-    out.append(",\n ".join(rows) + ";")
+    out.append(",\n ".join(rows))
+    out.append(") AS s (line_order, line_key, label, row_type, section, subsection, zero_line, hardcode_key, formula, note)")
+    out.append("ON t.line_key = s.line_key")
+    out.append("WHEN MATCHED THEN UPDATE SET t.line_order = s.line_order, t.label = s.label, t.row_type = s.row_type, t.section = s.section,")
+    out.append("     t.subsection = s.subsection, t.zero_line = s.zero_line, t.hardcode_key = s.hardcode_key, t.formula = s.formula, t.note = s.note")
+    out.append("WHEN NOT MATCHED BY TARGET THEN INSERT (line_order, line_key, label, row_type, section, subsection, zero_line, hardcode_key, formula, note)")
+    out.append("     VALUES (s.line_order, s.line_key, s.label, s.row_type, s.section, s.subsection, s.zero_line, s.hardcode_key, s.formula, s.note)")
+    out.append("WHEN NOT MATCHED BY SOURCE THEN DELETE;")
     out.append("")
 
     comp_rows = []

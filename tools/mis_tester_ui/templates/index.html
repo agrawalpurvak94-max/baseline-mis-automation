@@ -18,7 +18,7 @@
   </div>
 {% endmacro %}
 {% macro fx_field() %}
-  <label for="fx_rate">USD rate for this month (optional)</label>
+  <label for="fx_rate">USD rate for this month (required)</label>
   <input type="text" id="fx_rate" name="fx_rate" placeholder="e.g. 93" value="{{ form.get('fx_rate', '') }}">
   <div class="hint">Leave blank unless you want to set this month's USD rate for the PL USD sheet. A month whose rate
     is already locked from an earlier run is never silently changed; the run stops and tells you.</div>

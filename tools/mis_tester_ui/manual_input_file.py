@@ -32,7 +32,8 @@ REQUIRED_KEYS = frozenset({
     "manpower_reclass_lakh", "sales_promotion_ic_lakh", "intercompany_sales_usd_lakh", "meiji_sales_lakh",
     "adj_ay13_lakh", "adj_ay22_lakh", "adj_ay27_residual_lakh", "adj_ay33_lakh", "other_income_gl_adj_lakh",
 })
-OPTIONAL_PREFIXES = ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:")
+RECLASS_KEYS = frozenset({"reclass_cogs_direct_lakh", "reclass_lab_lakh", "reclass_forwarding_lakh", "reclass_rd_expenses_lakh"})  # = builder RECLASS_LABELS (pinned by a test)
+OPTIONAL_PREFIXES = ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_")
 MAX_ABS_LAKH = 1.0e8          # sanity bound (INR 10 trillion); decimal(19,6) in SQL holds far more, but nothing real is near it
 HISTORY_TOLERANCE = 1e-6
 
@@ -53,6 +54,8 @@ def key_problem(k: str, plants=None, japan=None) -> str | None:
         return None
     if not k.startswith(OPTIONAL_PREFIXES):
         return "unknown input key"
+    if k.startswith("reclass_"):                                  # typed reclass: a fixed key list, no plant / month part
+        return None if k in RECLASS_KEYS else "unknown typed-reclass key"
     kind, _, rest = k.partition(":")
     if kind in ("cogs_rmpm", "cogs_other"):
         return None if (plants is None or rest in plants) else f"'{rest}' is not a known plant"

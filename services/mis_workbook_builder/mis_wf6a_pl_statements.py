@@ -48,6 +48,17 @@ MON = {4: "April", 5: "May", 6: "June", 7: "July", 8: "Aug", 9: "Sep", 10: "Oct"
 SHORT = {4: "Apr", 5: "May", 6: "Jun", 7: "Jul", 8: "Aug", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dec", 1: "Jan", 2: "Feb", 3: "Mar"}
 A_LABEL_KEYS = {"gross_margin", "ebitda", "ebit", "pbt", "pat", "net_pat"}      # label sits in column A in the reference
 
+# Budget rows the client ADDS to a line's own crosswalk row from a given fiscal month onward (client workbooks, read
+# 2026-11-23, May-Sep 2026 MIS): "Other Operational Income R & D" is `=Budget!C28` for April, `D28` for May, `E28` for June, then
+# `G28+G30`, `H28+H30`, `I28+I30` ... from July -- row 30 (R & D Income - IC - Med Plc) holds nothing before July. key -> (first
+# fiscal month index k, [extra budget rows]). k = 3 is July. Kept in the builder (not SQL) because the SQL crosswalk is one row
+# per line; a month before `k` is unaffected, so April-June keep the client's exact single-row formula.
+BUDGET_EXTRA_ROWS = {"ooi_rd": (3, [30])}
+
+# PL INR checkpoint (client feedback 2026-11-23, item 2): the client's own sheet carries `AT101 = 'PL '!F3/100000+AT82` -- the P&L
+# per the trial balance (credits negative) plus Net PAT. It must be 0. Same cell address as the client's.
+TB_CHECK_ROW = 101
+
 B_COL = 1
 AS_COL, AT_COL, AU_COL = 44, 45, 46
 SUP_FIRST = 56                                   # BE
@@ -242,8 +253,12 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
             bc = m_bud(k)
             if rt == "DETAIL":
                 if xe and xe["status"] != "AMBIGUOUS_PENDING_CLIENT" and xe.get("budget_rows"):
-                    terms = [f"'{BUDGET_SHEET}'!${BUDGET_COL_OF_K[k]}${br}" for br in xe["budget_rows"]]
-                    val = sum(float((brows.get(br) or [0] * 17)[BUDGET_IDX_OF_K[k]] or 0) for br in xe["budget_rows"])
+                    rows_k = list(xe["budget_rows"])
+                    extra_from, extra_rows = BUDGET_EXTRA_ROWS.get(key, (99, []))
+                    if k >= extra_from:
+                        rows_k += [x for x in extra_rows if x not in rows_k]
+                    terms = [f"'{BUDGET_SHEET}'!${BUDGET_COL_OF_K[k]}${br}" for br in rows_k]
+                    val = sum(float((brows.get(br) or [0] * 17)[BUDGET_IDX_OF_K[k]] or 0) for br in rows_k)
                     put(r, bc, "=" + "+".join(terms), val)
                 else:
                     V[(r, bc)] = 0.0
@@ -342,12 +357,15 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
             for k in elapsed:
                 members = [m for m in ld["sum_keys"]]
                 req = [m for m in members if m not in manual_keys]
-                refs = [f"{L(m_act(k))}{row_of[m]}" for m in members if m not in manual_keys or (row_of[m], m_act(k)) in V]
+                in_sum = [m for m in members if m not in manual_keys or (row_of[m], m_act(k)) in V]
+                refs = [f"{L(m_act(k))}{row_of[m]}" for m in in_sum]
                 rreq = [f"{L(m_act(k))}{row_of[m]}" for m in req]
                 vals = [V.get((row_of[m], m_act(k))) for m in req]
                 bad = any(not _is_num(x) for x in vals)
                 put(r, m_act(k), f"=IF(COUNT({','.join(rreq)})<{len(rreq)},\"N/A\",SUM({','.join(refs)}))",
-                    "N/A" if bad else sum(x for x in vals if _is_num(x)))
+                    # the cached twin sums EXACTLY the members the formula sums (found 2026-11-23: April's manual lines 8/9 have a monthly value
+                    # and are in the formula, but the twin left them out, so the cached D10/D20/D27/D28/D54 were 7157 lakh short until Excel recalculated)
+                    "N/A" if bad else sum(x for x in (V.get((row_of[m], m_act(k))) for m in in_sum) if _is_num(x)))
         elif rt == "KPI":
             for k in elapsed:
                 c = L(m_act(k))
@@ -403,12 +421,34 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
         for r0 in (76, 78, 80):
             ws.set_row(r0, None, None, {"hidden": True})
     out = {"row_of": row_of, "inr_value": V, "at_source": at_source, "act_col": lambda p: L(m_act(month_k(p))),
-           "rate_cell": lambda p: None}
+           "rate_cell": lambda p: None, "ws": ws}
     # ---------------- PL USD ----------------
     cur_rate = wf4p.get("pl_usd_current_rate")
     if cur_rate:
         out["rate_cell"] = _write_usd(wb, wf4p, defs, order, row_of, V, elapsed, kc, periods, manual_refs)
     return out
+
+
+def write_tb_check(stm: dict, pl_total_inr: float, pl_sheet: str = "PL ") -> float:
+    """Writes the client's reconciliation checkpoint on `PL INR ` (AT101 = 'PL '!F3/100000 + Net PAT, expected 0) and returns its
+    cached value. `pl_total_inr` = the `PL ` sheet's F3 (sum of every PL GL's YTD amount in whole INR, credits negative), i.e. the P&L per the
+    trial balance. Called after `PL ` is written because the cached value needs that sheet's total. Never reads a number from
+    anywhere else: the live formula is `'PL '!F3/100000 + AT<net PAT row>`."""
+    ws = stm["ws"]
+    if "net_pat" not in stm["row_of"]:                     # a trimmed line set (tests / partial builds) has no Net PAT line
+        return None
+    net_row = stm["row_of"]["net_pat"]
+    pat = stm["inr_value"].get((net_row, AT_COL), 0.0)
+    pat = pat if _is_num(pat) else 0.0
+    value = pl_total_inr / 100000 + pat
+    r0 = TB_CHECK_ROW - 1
+    ws.write_string(r0, B_COL, "Check: P&L as per TB + Net PAT (must be 0)")
+    ws.write_formula(r0, AT_COL, f"='{pl_sheet}'!F3/100000+{L(AT_COL)}{net_row}", None, value)
+    ws.write_comment(r0, AT_COL, "Client checkpoint (their AT101): the profit per the trial balance (sheet 'PL ', total of all P&L GLs, "
+                     "credits negative, in lakh) plus Net PAT. It is 0 when this MIS agrees with the TB. Anything else means part of the "
+                     "TB has not reached a PL INR line, or has reached one twice.", {"width": 320, "height": 110})
+    stm["inr_value"][(TB_CHECK_ROW, AT_COL)] = value
+    return value
 
 
 def _write_usd(wb, wf4p, defs, order, row_of, VI, elapsed, kc, periods, manual_refs):

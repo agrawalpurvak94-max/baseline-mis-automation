@@ -130,8 +130,151 @@ class TestBudgetFromTheOneBudgetSheet:
 
     def test_ambiguous_budget_is_numeric_zero_with_a_note(self, jul):
         f, v, _, _ = jul
-        r = st.ROW_MAP["ooi_rd"]                              # AMBIGUOUS_PENDING_CLIENT in the crosswalk
+        r = st.ROW_MAP["fin_fe"]                              # still AMBIGUOUS_PENDING_CLIENT in the crosswalk
         assert v["PL INR "][f"C{r}"].value == 0 and f["PL INR "][f"C{r}"].comment is not None
+
+    def test_c12_other_operational_income_rd_links_to_budget_row_28(self, jul):
+        """Client feedback 2026-11-23 item 1: April C12 was 0 (crosswalk pending); the client links it to Budget row 28."""
+        f, v, _, _ = jul
+        r = st.ROW_MAP["ooi_rd"]
+        assert r == 12
+        ws, wv = f["PL INR "], v["PL INR "]
+        assert ws[f"C{r}"].value == "='Budget 26-27'!$C$28" and wv[f"C{r}"].value == pytest.approx(28.0)     # April = Budget C28
+        assert ws[f"E{r}"].value == "='Budget 26-27'!$D$28"                                                  # May = D28 (the client's 'D28')
+        assert ws[f"G{r}"].value == "='Budget 26-27'!$E$28"                                                  # June = E28, no row 30 yet
+
+    def test_ooi_rd_budget_adds_inter_company_row_30_from_july(self, jul):
+        """The client's own July+ formulas are G28+G30, H28+H30, I28+I30 (row 30 = R & D Income - IC - Med Plc)."""
+        f, v, _, _ = jul
+        r = st.ROW_MAP["ooi_rd"]
+        assert f["PL INR "][f"I{r}"].value == "='Budget 26-27'!$G$28+'Budget 26-27'!$G$30"
+        assert v["PL INR "][f"I{r}"].value == pytest.approx((28 + 4) + (30 + 4))
+
+
+class TestAprilMonthlyCachedSubtotalsMatchTheFormula:
+    """Found 2026-11-23 by a real Excel recalculation: in an APRIL run the manual YTD lines (Inter-company Sales, Meiji) carry a monthly value and ARE in the
+    subtotal formula, but the cached twin left them out, so D10/D20/D27/D28/D54 were stored ~7157 lakh short until Excel recalculated."""
+
+    def test_april_monthly_total_income_cache_equals_ytd_total_income(self):
+        f, v, out, _ = _build(_payload("2026-04"))
+        wv = v["PL INR "]
+        r10 = st.ROW_MAP["total_income"]
+        assert wv[f"D{r10}"].value == pytest.approx(wv[f"AT{r10}"].value)
+        for key in ("total_sales", "gross_margin", "sga_subtotal"):
+            r = st.ROW_MAP[key]
+            if isinstance(wv[f"AT{r}"].value, (int, float)):
+                assert wv[f"D{r}"].value == pytest.approx(wv[f"AT{r}"].value), key
+
+
+class TestPlInrTbCheckpoint:
+    """Client feedback 2026-11-23 item 2: PL INR AT101 = 'PL '!F3/100000 + Net PAT, which must be 0."""
+
+    def _wb(self, pl_total_inr):
+        buf = io.BytesIO()
+        wb = sty.StyledWorkbook(buf, {"in_memory": True})
+        p = _payload("2026-04")
+        plan = me.plan(p, ["P1", "P2"])
+        out = st.write_statements(wb, p, plan["refs"])
+        value = st.write_tb_check(out, pl_total_inr)
+        wb.close()
+        data = buf.getvalue()
+        return openpyxl.load_workbook(io.BytesIO(data)), openpyxl.load_workbook(io.BytesIO(data), data_only=True), out, value
+
+    def test_check_cell_is_at101_with_the_clients_formula(self):
+        f, _, out, _ = self._wb(0.0)
+        net = out["row_of"]["net_pat"]
+        assert f["PL INR "]["AT101"].value == f"='PL '!F3/100000+AT{net}"
+        assert "must be 0" in f["PL INR "]["B101"].value
+
+    def test_cached_value_is_zero_when_the_tb_agrees_and_shows_the_gap_otherwise(self):
+        _, _, out, _ = self._wb(0.0)
+        pat = out["inr_value"][(out["row_of"]["net_pat"], st.AT_COL)]
+        _, v, _, value = self._wb(-pat * 100000)               # TB profit exactly equals Net PAT
+        assert value == pytest.approx(0.0, abs=1e-9) and v["PL INR "]["AT101"].value == pytest.approx(0.0, abs=1e-9)
+        _, v2, _, value2 = self._wb(-pat * 100000 - 17157.0)   # the TB is 17,157 INR more profitable than the MIS -> the check shows it
+        assert value2 == pytest.approx(-0.17157, abs=1e-6) and v2["PL INR "]["AT101"].value == pytest.approx(-0.17157, abs=1e-6)
+
+    def test_trimmed_line_set_without_net_pat_skips_the_check(self):
+        buf = io.BytesIO()
+        wb = sty.StyledWorkbook(buf, {"in_memory": True})
+        assert st.write_tb_check({"ws": wb.add_worksheet("x"), "row_of": {}, "inr_value": {}}, 1.0) is None
+        wb.close()
+
+
+_FY = ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02", "2027-03"]
+
+
+class TestBsPlFormatVisibleMonths:
+    """Client feedback 2026-11-23 item 4: BS PL Format shows only the months the engine has processed."""
+
+    def test_april_run_shows_only_april(self):
+        import mis_wf5_bs_pl_format as bsf
+        hidden, visible = bsf.bs_pl_format_columns(_FY, "2026-04")
+        assert visible == [3, 4, 5]                            # D, E and the spacer
+        assert hidden[0] == 6 and hidden[-1] == bsf.LAST_HIDDEN_COL0 - 1 and 20 in hidden and not set(hidden) & set(visible)
+
+    def test_august_run_shows_april_to_august(self):
+        import mis_wf5_bs_pl_format as bsf
+        hidden, visible = bsf.bs_pl_format_columns(_FY, "2026-08")
+        assert visible == list(range(3, 18)) and hidden[0] == 18
+
+    def test_force_visible_beats_the_profile_hidden_flag(self):
+        """The profile (from the client's multi-year sheet) hides D:BT; D/E must still come out visible after force_visible."""
+        buf = io.BytesIO()
+        wb = sty.StyledWorkbook(buf, {"in_memory": True})
+        ws = wb.add_worksheet("BS PL Format")
+        ws.write_string(1, 3, "April")
+        ws.force_visible([3, 4, 5])
+        ws.force_hidden([6, 7, 8])
+        wb.close()
+        out = openpyxl.load_workbook(io.BytesIO(buf.getvalue()))["BS PL Format"]
+        assert not out.column_dimensions["D"].hidden and not out.column_dimensions["E"].hidden
+        assert out.column_dimensions["G"].hidden and out.column_dimensions["H"].hidden
+
+
+class TestBudgetHiddenRows:
+    """Client feedback 2026-11-23 item 3: rows the client's Budget file hides stay hidden in the Budget tab."""
+
+    @staticmethod
+    def _cells(rows):
+        cells = []
+        for r, (label, vals) in rows.items():
+            cells.append({"r": r, "c": 2, "v": label})
+            for c, v in vals.items():
+                cells.append({"r": r, "c": c, "v": v})
+        return cells
+
+    def test_zero_line_is_hidden_header_and_live_line_are_not(self):
+        cells = self._cells({3: ("Sales", {3: 5.0, 4: 0}), 4: ("Med India - Meiji", {3: 0, 4: 0}), 5: ("COGS", {}),
+                             6: ("FE Revaluation loss", {3: 0}), 7: ("Minority lnterest", {3: 0}), 8: (None, {3: 0})})
+        assert wf4.budget_hidden_rows(cells, 0) == [4]          # header, always-visible lines and an unlabelled row stay
+
+    def test_a_line_appears_in_the_month_it_first_has_a_value(self):
+        """'R & D Income - IC - Med Plc' is hidden April-June and visible from July in the client's own workbooks."""
+        cells = self._cells({30: ("R & D Income - IC - Med Plc", {3: 0, 4: 0, 5: 0, 7: 40.2})})
+        assert wf4.budget_hidden_rows(cells, 2) == [30] and wf4.budget_hidden_rows(cells, 3) == []
+        assert wf4.budget_hidden_rows(cells, None) == []
+
+    def test_the_rule_reproduces_the_clients_hidden_rows_on_their_own_budget_file(self):
+        path = r"C:\Users\suruc\OneDrive\Documents\Medreich AI\Trial MIS\Budget 26 -27.xlsx"
+        if not os.path.exists(path):
+            pytest.skip("the client's Budget 26 -27.xlsx is not present on this machine")
+        ws = openpyxl.load_workbook(path, data_only=True)["Budget 26-27"]
+        cells = [{"r": c.row, "c": c.column, "v": c.value} for row in ws.iter_rows() for c in row if c.value is not None]
+        april = {5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 21, 22, 23, 24, 29, 30, 31, 32, 33, 34, 36, 42, 57, 58, 70, 91, 92, 94}
+        assert set(wf4.budget_hidden_rows(cells, 0)) == april and set(wf4.budget_hidden_rows(cells, 2)) == april
+        assert set(wf4.budget_hidden_rows(cells, 3)) == april - {30}          # the client un-hid row 30 from July
+
+
+class TestMfgAdminFoldsInTheGroupingsWithoutAManufacturingLine:
+    """The client's AT36 adds the Manufacturing share of Legal & Professional, Sales Promotion, Travelling and Communication."""
+
+    def test_config_components(self):
+        line = next(l for l in CFG["pl_inr"]["lines"] if l["key"] == "mfg_admin")
+        got = {(c["mapping"], c["function"]) for c in line["components"]}
+        assert got == {("Admin Overheads", "MANUFACTURING"), ("Legal & Professional", "MANUFACTURING"),
+                       ("Sales Promotlon", "MANUFACTURING"), ("Travelling Expenses", "MANUFACTURING"),
+                       ("Communication", "MANUFACTURING")}
 
 
 class TestCumulativeActualsBecomeMonthlyMovements:

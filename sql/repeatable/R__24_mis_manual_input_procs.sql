@@ -59,7 +59,7 @@ BEGIN
         SELECT STRING_AGG(input_key, N', ') FROM @v
         WHERE input_key NOT IN (SELECT k FROM mis.fn_manual_required_keys())
           AND input_key NOT LIKE N'cogs_rmpm:%' AND input_key NOT LIKE N'cogs_other:%'
-          AND input_key NOT LIKE N'japan:%' AND input_key NOT LIKE N'exports_realloc:%');
+          AND input_key NOT LIKE N'japan:%' AND input_key NOT LIKE N'exports_realloc:%' AND input_key NOT LIKE N'reclass[_]%');
     IF @unknown IS NOT NULL
     BEGIN
         DECLARE @m1 nvarchar(2048) = N'mis.usp_manual_input_load: unknown input key(s) - refused: ' + @unknown;

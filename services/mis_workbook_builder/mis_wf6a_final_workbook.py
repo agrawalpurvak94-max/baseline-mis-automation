@@ -217,7 +217,10 @@ def build(payload: dict) -> bytes:
     gl_history = wf4p.get("gl_history")
     bs_monthly = ({"current": current_period, "gl_history": gl_history}
                   if (current_period and gl_history is not None) else None)
-    plbs._write_pl(wb, fmt, payload["pl_rows_new"], monthly=bs_monthly)
+    pl_ws = plbs._write_pl(wb, fmt, payload["pl_rows_new"], monthly=bs_monthly)
+    if stm is not None and getattr(pl_ws, "pl_total_inr", None) is not None:
+        # Client checkpoint (feedback 2026-11-23): PL INR AT101 = 'PL '!F3/100000 + Net PAT, expected 0.
+        statements.write_tb_check(stm, pl_ws.pl_total_inr, plbs.PL_SHEET)
     plbs._write_bs(wb, fmt, payload["bs_rows_new"], monthly=bs_monthly)
 
     # ---- 6. BS PL Format (new, 2026-11-05) -- reuses the SAME PL INR results/line defs and the
@@ -252,7 +255,9 @@ def build(payload: dict) -> bytes:
     # ---- 10. Budget 26-27 (WF-4, REINSTATED 2026-11-05 -- see module docstring's dated
     #          correction; the embedded source values `PL INR `'s own Budget column formulas
     #          (YTD_MONTH_COLS, 'Budget 26-27'!$C$n etc.) already point at). ------------------
-    wf4._write_budget(wb, fmt, wf4p["budget_rows"], wf4p.get("budget_cells"))
+    wf4._write_budget(wb, fmt, wf4p["budget_rows"], wf4p.get("budget_cells"),
+                      current_k=statements.month_k(current_period) if current_period else None,
+                      budget_format=wf4p.get("budget_format"))
 
     # ---- 10b. Manual Entries (new 2026-11-18) -- placed right after Budget; the only input sheet -------------------
     if me_plan:

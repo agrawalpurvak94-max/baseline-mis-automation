@@ -116,11 +116,10 @@ def test_build_reporting_facts_opex_function_split_manufacturing_unit(cfg):
     assert f.sgna == 0 and f.rd == 0
 
 
-def test_build_reporting_facts_dormant_unit_dropped_from_split(cfg):
-    """OQ-P2-02: unit 1120 (position 2 in cfg.unit_order) is in function_units.DROP -- the
-    GOOGLE_CONFIG variant this module reproduces drops it from SGNA/Manufacturing/R&D entirely.
-    The dropped amount still appears in TBL (via company_total) but not in split_sum -> a non-zero
-    function_split_dropped_lakh, exactly matching the executed Google WF-4's own diagnostic."""
+def test_build_reporting_facts_dormant_unit_is_manufacturing_like_the_client(cfg):
+    """OQ-P2-02 RESOLVED 2026-11-23 (owner: follow the client): unit 1120 (position 2 in cfg.unit_order) was DROPPED from the
+    split by the Google config; the client's Current month PL has G = SUM(L:S)+SUM(X:Y), i.e. it is Manufacturing. Nothing is
+    dropped any more: the three function columns add up to the GL's total."""
     assert cfg["unit_order"][1] == "1120"
     rows = [mk_raw(4000000, bal=0, debit=500, credit=0, units={2: 500})]
     op = {("1000", 4000000): entry("Expenses", "Man power Cost")}
@@ -128,9 +127,25 @@ def test_build_reporting_facts_dormant_unit_dropped_from_split(cfg):
     classified, _ = wf4.classify_pl_lines(lines, op)
     facts, diag = wf4.build_reporting_facts(classified, cfg)
     f = facts[0]
-    assert f.split_sum == 0
-    assert f.tbl == pytest.approx(500 / cfg["lakh_divisor"])
-    assert diag["function_split_dropped_lakh"] == pytest.approx(500 / cfg["lakh_divisor"])
+    assert f.manufacturing == pytest.approx(500 / cfg["lakh_divisor"]) and f.sgna == 0 and f.rd == 0
+    assert f.split_sum == pytest.approx(f.tbl)
+    assert diag["function_split_dropped_lakh"] == 0
+
+
+def test_every_unit_is_in_exactly_one_function(cfg):
+    fu = cfg["function_units"]
+    placed = fu["MANUFACTURING"] + fu["SGNA"] + fu["RD"]
+    assert sorted(placed) == sorted(cfg["unit_order"]) and len(set(placed)) == len(placed) and fu["DROP"] == []
+
+
+def test_build_reporting_facts_sales_promotion_is_all_sgna_like_the_client(cfg):
+    """Client Current month PL (GL 6100100 and 6101120): F = SUM(L:Z), G = 0, H = 0 -- the whole grouping is SGNA."""
+    rows = [mk_raw(4000000, bal=0, debit=300, credit=0, units={1: 100, 2: 50, 9: 100, 15: 50})]   # mfg, dormant mfg, sgna, rd
+    op = {("1000", 4000000): entry("Expenses", "Sales Promotlon")}
+    lines, _, _ = wf4.build_lines(rows)
+    classified, _ = wf4.classify_pl_lines(lines, op)
+    f = wf4.build_reporting_facts(classified, cfg)[0][0]
+    assert f.sgna == pytest.approx(300 / cfg["lakh_divisor"]) and f.manufacturing == 0 and f.rd == 0
 
 
 def test_build_reporting_facts_rd_expenses_override_absorbs_whole_split(cfg):
@@ -230,13 +245,26 @@ def test_aggregate_pl_inr_kpi_formula(cfg):
 
 def test_aggregate_pl_inr_ambiguous_budget_line_is_na(cfg):
     facts = _simple_facts(cfg)
-    budget_rows = [wf4.BudgetSourceRow(row_no=28, label="R & D Income - Direct", period_values=[5.0] * 17)]
+    # ooi_rd was the ambiguous example until the client confirmed its Budget link (row 28) on 2026-11-23; fin_fe (Budget row 87,
+    # "June only" in the client's sheet) is still pending.
+    budget_rows = [wf4.BudgetSourceRow(row_no=87, label="FE Revaluation loss", period_values=[5.0] * 17)]
     cells = wf4.normalize_budget(budget_rows)
     lines, diag = wf4.aggregate_pl_inr(facts, cells, cfg)
     by_key = {l["key"]: l for l in lines}
-    assert by_key["ooi_rd"]["budget_status"] == "N/A_AMBIGUOUS"
-    assert by_key["ooi_rd"]["budget"] is None
-    assert "ooi_rd" in diag["ambiguous_budget_lines"]
+    assert by_key["fin_fe"]["budget_status"] == "N/A_AMBIGUOUS"
+    assert by_key["fin_fe"]["budget"] is None
+    assert "fin_fe" in diag["ambiguous_budget_lines"]
+
+
+def test_aggregate_pl_inr_ooi_rd_budget_link_confirmed_2026_11_23(cfg):
+    """Client feedback 2026-11-23 item 1: PL INR C12 links to Budget row 28 (R & D Income - Direct)."""
+    facts = _simple_facts(cfg)
+    budget_rows = [wf4.BudgetSourceRow(row_no=28, label="R & D Income - Direct", period_values=[5.0] * 17)]
+    lines, diag = wf4.aggregate_pl_inr(facts, wf4.normalize_budget(budget_rows), cfg)
+    by_key = {l["key"]: l for l in lines}
+    assert by_key["ooi_rd"]["budget_status"] != "N/A_AMBIGUOUS"
+    assert by_key["ooi_rd"]["budget"] == pytest.approx(20.0)      # 4 YTD months x 5
+    assert "ooi_rd" not in diag["ambiguous_budget_lines"]
 
 
 def test_aggregate_pl_inr_no_crosswalk_entry_budget_zero(cfg):

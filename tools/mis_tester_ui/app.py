@@ -51,7 +51,7 @@ def _period_form():
             if float(fx_rate) <= 0:
                 raise ValueError
         except ValueError:
-            errors.append("The FX rate must be a positive number (or leave it blank).")
+            errors.append("The FX rate must be a positive number (it is required for a month with no locked rate).")
     return year, month, fx_rate, errors
 
 

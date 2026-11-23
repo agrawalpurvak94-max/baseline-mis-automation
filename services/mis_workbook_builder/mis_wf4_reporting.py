@@ -316,6 +316,11 @@ def build_reporting_facts(
             rd = mfg + sgna + rd
             mfg = 0.0
             sgna = 0.0
+        if is_opex and mapping.strip() in {m.strip() for m in fu.get("all_sgna_mappings", [])}:
+            # client rule (their Current month PL, GL 6100100 and 6101120: F = SUM(L:Z), G = 0, H = 0): the whole grouping is SGNA
+            sgna = mfg + sgna + rd
+            mfg = 0.0
+            rd = 0.0
         if not is_opex:
             mfg = sgna = rd = 0.0
 

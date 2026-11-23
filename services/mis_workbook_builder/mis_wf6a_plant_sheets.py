@@ -54,6 +54,9 @@ PW_ROWS = [
     (36, "sum", "mfg_subtotal", "Sub-total"), (39, "detail", "depreciation", "Depreciation"),
     (41, "total_expenses", None, "Total Expenses"), (43, "gross_profit", None, "Gross Profit"), (44, "cash_profit", None, "Cash profit "),
 ]
+# Finance Cost / PAT rows: no source and no figures in the client's own sheets -> hidden (client 2026-11-23)
+PW_HIDDEN_ROWS = (8, 9)          # Plant wise
+PL_HIDDEN_ROWS = (9, 10)         # Plant wise P&L
 INCOME_KEYS = {"exports", "domestic", "toll_manufacturing", "product_development", "export_incentives", "other_income"}
 
 
@@ -85,6 +88,16 @@ def _ratio(num, den):
     if not (_num(num) and _num(den)):
         return "N/A"
     return "" if den == 0 else num / den
+
+
+def _hide_rows(ws, rows1):
+    """Hide these 1-indexed rows (client 2026-11-23: Finance Cost and PAT have no figures in the client's own sheets either). Hidden, not deleted, so no
+    row below moves and no formula or ROW_MAP reference changes. A styled sheet applies it in `finalize`; a plain xlsxwriter sheet is hidden directly."""
+    if hasattr(type(ws), "force_hidden_rows"):
+        ws.force_hidden_rows(r - 1 for r in rows1)
+    else:
+        for r in rows1:
+            ws.set_row(r - 1, None, None, {"hidden": True})
 
 
 def write_plant_wise(wb, fmt, cfg: dict, unit_order: list, facts: list, period: str, cogs_refs: dict | None, ws=None):
@@ -181,6 +194,7 @@ def write_plant_wise(wb, fmt, cfg: dict, unit_order: list, facts: list, period: 
                         _ratio((g(16) + g(17) - mc) if _num(mc) else None, g(16) + g(17)))
     ws.write_string(45, 1, "Profit centre 1799 has no column in this layout (the customer's own sheet leaves it out of Total too) - its "
                            "figures are on 'Current month PL'. RM PM / Other cogs and the Japan carve-out are inputs on 'Manual Entries'.")
+    _hide_rows(ws, PW_HIDDEN_ROWS)
     return {"row_of": row_of, "V": V}
 
 
@@ -303,6 +317,7 @@ def write_plant_wise_pl(wb, fmt, period: str, pw: dict, manual_refs: dict | None
                 put(r, c0, f"={c}48+{c}44", round(g0(48) + g0(44), 6))
     ws.write_string(56, 1, "Japan column = Unit-7's carve-out entered on 'Manual Entries' (blank = none); Qty and CCPC have no source system and "
                            "show N/A. Hedging, Finance Cost and PAT are N/A by design (see report).")
+    _hide_rows(ws, PL_HIDDEN_ROWS)
     return {"V": V}
 
 

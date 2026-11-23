@@ -272,8 +272,8 @@ def env(run_dir, monkeypatch):
     pipeline._ACTIVE["job_id"] = None
 
 
-def _direct(raw=None, budget=None, period=(2026, 7)):
-    job = pipeline.new_job("direct", *period)
+def _direct(raw=None, budget=None, period=(2026, 7), fx="90"):
+    job = pipeline.new_job("direct", *period, fx)
     return pipeline.validate_direct(job, raw if raw is not None else ("July RAW TB.xlsx", _raw_tb_bytes()),
                                     budget if budget is not None else ("Budget.xlsx", _budget_bytes()))
 
@@ -366,7 +366,7 @@ KE5Z = _sap_file(["Profit Ctr", "Account", "In PClC"], [["1410", 3101100 + 10 * 
 
 
 def _fullsap(fbl3n=None, ke5z=None, tb=None, budget=None, period=(2026, 7)):
-    job = pipeline.new_job("fullsap", *period)
+    job = pipeline.new_job("fullsap", *period, "90")
     return pipeline.validate_fullsap(job, fbl3n or ("fbl3n.xlsx", FBL3N), ke5z or ("ke5z.xlsx", KE5Z),
                                      tb or ("tb.xlsx", _sap_tb_bytes()), budget or ("budget.xlsx", _budget_bytes()))
 
@@ -527,7 +527,7 @@ class RateStore:
 def test_rerun_of_a_locked_month_uses_its_locked_rate_and_restores_the_parameter(env, monkeypatch):
     Fakes(env).install(monkeypatch)
     rates = RateStore(monkeypatch, param="93", frozen="87.000000")
-    job = _direct()
+    job = _direct(fx="")
     assert job["state"] == "ready" and any("locked since" in i for i in job["validation"]["info"])
     assert pipeline.start(job["job_id"], acknowledged=True) is None
     j = _wait(job["job_id"])
@@ -542,10 +542,11 @@ def test_a_different_rate_for_a_locked_month_is_refused_before_anything_runs(env
     assert job["state"] == "invalid" and any("already locked at 87" in e for e in job["validation"]["errors"])
 
 
-def test_an_unlocked_month_warns_which_rate_will_be_locked(env, monkeypatch):
+def test_an_unlocked_month_without_an_entered_rate_is_refused(env, monkeypatch):
+    """client decision 2026-11-23: the USD rate is mandatory; a rate left on file is never used"""
     RateStore(monkeypatch, param="93", frozen=None)
-    job = _direct()
-    assert job["state"] == "ready" and any("lock it at the current rate on file, 93" in w for w in job["validation"]["warnings"])
+    job = _direct(fx="")
+    assert job["state"] == "invalid" and any("Enter the USD rate" in e for e in job["validation"]["errors"])
 
 
 def _argparse_exit_code(script, argv, monkeypatch, capsys):

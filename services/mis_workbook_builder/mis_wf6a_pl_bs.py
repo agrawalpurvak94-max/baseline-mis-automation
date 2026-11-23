@@ -172,6 +172,7 @@ def _write_pl(wb, fmt, pl_rows: list[dict], monthly: dict | None = None):
                          "Whole INR. Earlier months = that month's stored cumulative TB less the previous month's (the client's "
                          "RAW TBs are cumulative year to date). The current month is the balancing figure YTD less the earlier "
                          "months. N/A = that month has no stored run -- run it and it fills in.", {"width": 340, "height": 110})
+        ws.pl_total_inr = round(tot, 4)       # F3, read by PL INR's reconciliation checkpoint (AT101)
     ws.freeze_panes(HEADER_ROW, 2)
     ws.set_column(0, 0, 8), ws.set_column(1, 1, 10), ws.set_column(2, 2, 24)
     ws.set_column(3, 4, 22), ws.set_column(5, 5, 32)

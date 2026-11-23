@@ -318,6 +318,7 @@ def build(payload: dict) -> bytes:
     for r in _parse(payload.get("wf4_gl_history") or "[]"):
         gl_history.setdefault(r["reporting_period"], {})[int(r["gl"])] = float(r["balance"])
     budget_cells = _parse(payload.get("wf4_budget_cells") or "[]")
+    budget_format = _parse(payload.get("wf4_budget_format") or "{}")      # the upload's own formatting (hidden rows, outline, widths)
 
     # --- Mapping facts: add main_grouping/grouping aliases (mapping module uses these keys) ---
     st_by_gl = {int(r["gl"]): (r.get("short_text") or "") for r in raw_rows}      # facts carry no Short Text; the RAW TB does
@@ -355,6 +356,7 @@ def build(payload: dict) -> bytes:
             "plant_exp_history": _parse(payload.get("wf4_plant_exp_history") or "[]"),
             "manual_entries": _parse(payload.get("wf4_manual_entries") or "[]"),     # saved Finance entries (ctl.manual_entry); optional
             "budget_cells": budget_cells,
+            "budget_format": budget_format,
         },
         "wf5": {
             "cfg": cfg,

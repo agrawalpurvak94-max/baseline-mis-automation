@@ -448,6 +448,12 @@ BEGIN
          ORDER BY c.row_no, c.col_no
            FOR JSON PATH, INCLUDE_NULL_VALUES);
 
+    -- The uploaded Budget sheet's own FORMATTING (hidden rows, column outline levels/widths, row heights, tab colour) -- client feedback
+    -- 2026-11-23 item 3, "follow the formatting in the upload file". Recorded per reporting period by the Finance UI when the run starts
+    -- (V0031 / R__28); the newest record wins. '{}' when none was captured (older runs): the builder then falls back to its zero-row rule.
+    DECLARE @budget_format nvarchar(max) = (
+        SELECT TOP (1) format_json FROM ctl.budget_sheet_format WHERE reporting_period = @current_period ORDER BY format_id DESC);
+
     -- TB/PL/BS payloads from R__20/R__21 (INSERT...EXEC is safe: those procs use no nested
     -- INSERT...EXEC themselves -- verified before writing this procedure)
     DECLARE @tb_result TABLE (wf2_run_id nvarchar(40), tb_rows nvarchar(max));
@@ -495,6 +501,7 @@ BEGIN
         wf4_bs_history             = ISNULL(@bs_history, N'[]'),
         wf4_gl_history             = ISNULL(@gl_history, N'[]'),
         wf4_budget_cells           = ISNULL(@budget_cells, N'[]'),
+        wf4_budget_format          = ISNULL(@budget_format, N'{}'),
         wf4_plant_exp_history      = ISNULL(@pexp, N'[]'),
         wf4_manual_entries         = ISNULL(@manual_entries, N'[]');
 END

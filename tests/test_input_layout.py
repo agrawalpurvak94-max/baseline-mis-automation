@@ -317,7 +317,7 @@ from test_mis_ui_dual_mode import FBL3N, KE5Z, Fakes, _budget_bytes, _wait, env 
 
 def test_direct_mode_normalises_records_and_keeps_the_original(env):
     upload = write(ins_col(ins_rows(BM, 0, 2), 0))                 # header on row 7, data from column B
-    job = pipeline.validate_direct(pipeline.new_job("direct", 2026, 7), ("Shifted RAW TB.xlsx", upload),
+    job = pipeline.validate_direct(pipeline.new_job("direct", 2026, 7, "90"), ("Shifted RAW TB.xlsx", upload),
                                    ("Budget.xlsx", _budget_bytes()))
     assert job["state"] == "ready", job["validation"]["errors"]
     lay = job["layout"]["RAW TB"]
@@ -330,7 +330,7 @@ def test_direct_mode_normalises_records_and_keeps_the_original(env):
 
 
 def test_direct_mode_stops_an_invalid_plant_value_before_anything_runs(env):
-    job = pipeline.validate_direct(pipeline.new_job("direct", 2026, 7), ("Bad.xlsx", write(put(BM, D0 + 300, 13, "12x"))),
+    job = pipeline.validate_direct(pipeline.new_job("direct", 2026, 7, "90"), ("Bad.xlsx", write(put(BM, D0 + 300, 13, "12x"))),
                                    ("Budget.xlsx", _budget_bytes()))
     assert job["state"] == "invalid" and pipeline.can_start(job, True) is not None
     assert any("holds '12x', which is not a number" in e for e in job["validation"]["errors"])
@@ -341,7 +341,7 @@ def test_fullsap_mode_gives_wf0_the_title_trimmed_copy(env, monkeypatch):
     f = Fakes(env, status="PASS").install(monkeypatch)
     titled = _sap_file(FBL3N_HDR, FBL3N_ROWS, title_rows=3)
     monkeypatch.setattr(pipeline, "ensure_manual_set", lambda job: {"set_id": 999, "origin": "CARRIED_FORWARD", "carried_from": "2026-06"})
-    job = pipeline.validate_fullsap(pipeline.new_job("fullsap", 2026, 7), ("fbl3n.xlsx", titled), ("ke5z.xlsx", KE5Z),
+    job = pipeline.validate_fullsap(pipeline.new_job("fullsap", 2026, 7, "90"), ("fbl3n.xlsx", titled), ("ke5z.xlsx", KE5Z),
                                     ("tb.xlsx", _sap_tb_bytes()), ("budget.xlsx", _budget_bytes()))
     assert job["state"] == "ready", job["validation"]["errors"]
     lay = job["layout"]["FBL3N export"]

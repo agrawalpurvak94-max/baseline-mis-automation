@@ -172,13 +172,14 @@ GO
 
 -- ---- classify + build the REPORTING FACTS (operational mapping = BS_PL_WORKBOOK, the authority
 --      already confirmed working -- docs/migration/pl-classification-working-authority.md);
---      function split = ref.function_unit variant GOOGLE_CONFIG (matches the executed Google
---      WF-4's own behaviour; the CLIENT_WORKBOOK variant / OQ-P2-02 is NOT silently applied here --
---      function_split_dropped_lakh already quantifies its impact). ------------------------------------------------------------------------------
+--      function split = ref.function_unit variant CLIENT_WORKBOOK (CHANGED 2026-11-23, owner decision,
+--      OQ-P2-02 resolved: "follow what the client does" -- the five units the Google config called dormant
+--      (1120/1150/1460/1715/1799) are Manufacturing in the client's own Current month PL, and their TB check
+--      PL INR AT101 is 0 only that way). The old GOOGLE_CONFIG variant stays in ref.function_unit for audit. ------------------------------------------------------------------------------
 CREATE OR ALTER PROCEDURE mis.usp_wf4_build_facts
     @run_id          nvarchar(40),
     @company_code    varchar(10) = '1000',
-    @function_variant varchar(24) = 'GOOGLE_CONFIG'
+    @function_variant varchar(24) = 'CLIENT_WORKBOOK'
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -272,9 +273,13 @@ BEGIN
     OUTER APPLY (SELECT
                    sgna_to_rd  = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'SGNA' AND move_to_function = 'RD'), 0),
                    sgna_to_mfg = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'SGNA' AND move_to_function = 'MANUFACTURING'), 0),
-                   mfg_to_sgna = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'MANUFACTURING' AND move_to_function = 'SGNA'), 0),
+                   -- Sales Promotion (client rule, 2026-11-23): their Current month PL has F = SUM(L:Z), G = 0, H = 0 for every Sales
+                   -- Promotlon GL (6100100, 6101120) -- the whole grouping is SGNA, so Manufacturing and R&D move 100% to SGNA.
+                   mfg_to_sgna = CASE WHEN s.op_mapping = N'Sales Promotlon' THEN 1 ELSE
+                                 ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'MANUFACTURING' AND move_to_function = 'SGNA'), 0) END,
                    mfg_to_rd   = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'MANUFACTURING' AND move_to_function = 'RD'), 0),
-                   rd_to_sgna  = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'RD' AND move_to_function = 'SGNA'), 0),
+                   rd_to_sgna  = CASE WHEN s.op_mapping = N'Sales Promotlon' THEN 1 ELSE
+                                 ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'RD' AND move_to_function = 'SGNA'), 0) END,
                    rd_to_mfg   = ISNULL((SELECT SUM(move_fraction) FROM ref.wf4_gl_function_override WHERE gl = s.gl AND company_code = @company_code AND move_from_function = 'RD' AND move_to_function = 'MANUFACTURING'), 0)
                 ) ov;
 
@@ -434,7 +439,7 @@ BEGIN
     -- 2. hardcode adjustments (add/subtract a parameter)
     UPDATE r
        SET actual_lakh = ISNULL(r.actual_lakh, 0) + ISNULL((
-             SELECT SUM(CASE WHEN a.op = 'add' THEN mis.fn_manual_value(@run_id, a.hardcode_key) ELSE -mis.fn_manual_value(@run_id, a.hardcode_key) END)
+             SELECT SUM(CASE WHEN a.op = 'add' THEN ISNULL(mis.fn_manual_value(@run_id, a.hardcode_key), 0) ELSE -ISNULL(mis.fn_manual_value(@run_id, a.hardcode_key), 0) END)
              FROM ref.wf4_pl_inr_adjustment a
              WHERE a.line_key = r.line_key AND a.hardcode_key IS NOT NULL
            ), 0)
@@ -876,7 +881,7 @@ BEGIN
     );
 
     SELECT @poc_hardcodes = (
-        SELECT REPLACE(param_name, 'wf4_', '') AS [key], value = mis.fn_manual_value(@run_id, REPLACE(param_name, 'wf4_', '')),
+        SELECT REPLACE(param_name, 'wf4_', '') AS [key], value = ISNULL(mis.fn_manual_value(@run_id, REPLACE(param_name, 'wf4_', '')), 0),
                label = note, source = source, status = approved_by
         FROM ref.parameter WHERE param_name LIKE 'wf4_%'
         FOR JSON PATH, INCLUDE_NULL_VALUES

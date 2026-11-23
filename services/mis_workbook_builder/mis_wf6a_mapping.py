@@ -192,9 +192,9 @@ def _build_cmpl_cache(facts: list[dict], unit_order: list[str], cache_id: int, e
     recs = []
     for f in sorted(facts, key=lambda x: (x["main_grouping"], x["grouping"], x["gl"])):
         row = [f["cocd"], f["gl"], f.get("short_text") or "", f["main_grouping"], f["grouping"],
-              round(f.get("sgna", 0.0), 4), round(f.get("manufacturing", 0.0), 4), round(f.get("rd", 0.0), 4),
-              round(f.get("tbl", 0.0), 4), round(f.get("diff", 0.0), 4), round(f.get("total", 0.0), 4)
-              ] + [round((f.get("units") or {}).get(c, 0.0), 4) for c in unit_order]
+              round(f.get("sgna", 0.0), 6), round(f.get("manufacturing", 0.0), 6), round(f.get("rd", 0.0), 6),
+              round(f.get("tbl", 0.0), 6), round(f.get("diff", 0.0), 6), round(f.get("total", 0.0), 6)
+              ] + [round((f.get("units") or {}).get(c, 0.0), 6) for c in unit_order]   # 6 dp (was 4): 4 dp x ~150 GLs left PL INR AT101 up to INR 100 off
         recs.append(row)
     return _build_cache_xml(field_names, tuple(_CMPL_STRING_FIELDS) + tuple(extra_shared), recs, cache_id, CMPL_SHEET,
                             header_row=CMPL_HEADER_ROW)

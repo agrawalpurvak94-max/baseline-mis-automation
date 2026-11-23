@@ -54,6 +54,9 @@ class StyledSheet:
         self._cache: dict = {}
         self._need: dict = {}
         self._force_hidden: set = set()
+        self._force_visible: set = set()
+        self._force_col: dict = {}
+        self._force_row: dict = {}
         self._force_hidden_rows: set = set()
         self.hdr_row = prof.get("hdr_row")
         self.data_row = prof.get("data_row")
@@ -87,6 +90,47 @@ class StyledSheet:
         months and quarters that have not happened yet). The profile still owns widths; the hidden flag is applied last, in
         `finalize`, so it also wins over a width widened to fit data."""
         self._force_hidden.update(int(c) for c in cols0)
+
+    def write_exact(self, r, c, value=None, fmt=None, formula=None):
+        """Write one cell EXACTLY as given (format, value, formula), bypassing the customer style profile. Used where the uploaded file itself is the
+        formatting authority (Budget tab, client 2026-11-23). Marks the cell written so `finalize` does not lay a profile blank over it."""
+        self._written.add((int(r), int(c)))
+        if formula is not None:
+            self.ws.write_formula(r, c, "=" + formula.lstrip("="), fmt, value if value is not None else 0)
+        elif value is None or value == "":
+            self.ws.write_blank(r, c, None, fmt)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            self.ws.write_number(r, c, value, fmt)
+        else:
+            self.ws.write_string(r, c, str(value), fmt)
+
+    def claim_all_cells(self):
+        """Mark every cell of the profile as written, so `finalize` adds no profile-styled blanks (the uploaded file's own styling stands alone)."""
+        for key in self.prof.get("cells", {}):
+            r, c = (int(x) - 1 for x in key.split(","))
+            self._written.add((r, c))
+
+    def force_visible(self, cols0):
+        """Show these 0-indexed columns even where the style profile marks them hidden (client feedback 2026-11-23: BS PL
+        Format -- the profile was taken from the client's multi-year sheet, whose old-year columns D:BT are hidden, but this
+        engine writes the CURRENT fiscal year into D onwards, so April itself was hidden). Applied in `finalize` before
+        `force_hidden`, so a column asked to be both ends up hidden."""
+        self._force_visible.update(int(c) for c in cols0)
+
+    def force_col(self, c0, width=None, level=None, hidden=None):
+        """State a column's width / outline level / hidden flag explicitly (client feedback 2026-11-23: the Budget tab follows the UPLOADED
+        file's own formatting, which wins over the style profile). Applied in `finalize`; a width is never narrower than the data needs."""
+        spec = self._force_col.setdefault(int(c0), {})
+        for k, v in (("width", width), ("level", level), ("hidden", hidden)):
+            if v is not None:
+                spec[k] = v
+
+    def force_row(self, r0, height=None, hidden=None):
+        """State a row's height / hidden flag explicitly (same purpose as `force_col`)."""
+        spec = self._force_row.setdefault(int(r0), {})
+        for k, v in (("height", height), ("hidden", hidden)):
+            if v is not None:
+                spec[k] = v
 
     def force_hidden_rows(self, rows0):
         """Hide these 0-indexed rows in the finished sheet (client feedback 2026-11-20: PL INR rows 77/79/81 asked to be
@@ -209,11 +253,25 @@ class StyledSheet:
             base = float(widths.get(str(c + 1), widths.get(c + 1, 8.43)))
             if n > base:
                 self.ws.set_column(c, c, max(n - _PAD, 0), None, {"hidden": (c + 1) in pf["props"]["hidden"]})
+        for c in sorted(self._force_visible):
+            w = max(float(widths.get(str(c + 1), widths.get(c + 1, 8.43))), self._need.get(c, 0))
+            self.ws.set_column(c, c, max(w - _PAD, 0), None, {"hidden": False})
         for c in sorted(self._force_hidden):
             w = max(float(widths.get(str(c + 1), widths.get(c + 1, 8.43))), self._need.get(c, 0))
             self.ws.set_column(c, c, max(w - _PAD, 0), None, {"hidden": True})
+        for c, spec in sorted(self._force_col.items()):
+            base = float(widths.get(str(c + 1), widths.get(c + 1, 8.43)))
+            w = max(float(spec.get("width", base)), self._need.get(c, 0))
+            hidden = spec.get("hidden", ((c + 1) in pf["props"]["hidden"]) or c in self._force_hidden)
+            opts = {"hidden": bool(hidden)}
+            if spec.get("level"):
+                opts["level"] = int(spec["level"])
+            self.ws.set_column(c, c, max(w - _PAD, 0), None, opts)
+        for r, spec in sorted(self._force_row.items()):
+            self.ws.set_row(r, spec.get("height"), None, {"hidden": bool(spec.get("hidden")) or r in self._force_hidden_rows})
         for r in sorted(self._force_hidden_rows):
-            self.ws.set_row(r, None, None, {"hidden": True})
+            if r not in self._force_row:
+                self.ws.set_row(r, None, None, {"hidden": True})
 
 
 class StyledWorkbook(xlsxwriter.Workbook):
