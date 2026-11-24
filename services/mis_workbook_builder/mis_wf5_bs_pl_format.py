@@ -397,6 +397,28 @@ def _write_period_column(ws, fmt, line_defs_by_key: dict, row_of: dict, by_key: 
     return computed
 
 
+# Client feedback (2026-11-24, items 1/2): the Inter-Company Sales / Inter-Company Purchases
+# "Out of India"/"Within India" per-entity breakdown rows (8-14 real entity rows + spacer labels,
+# surrounded by the section's own header/blank rows) are all confirmed-real zeros for Medreich
+# India (see module docstring) -- the client wants them hidden, not deleted (this project's
+# standing hide-not-delete convention: a physical delete renumbers every row below and every
+# cross-sheet/ROW_MAP reference keyed off this sheet's own row numbers).
+HIDDEN_ROWS_1 = range(9, 25)     # rows 9-24 (Inter-Company Sales breakdown)
+HIDDEN_ROWS_2 = range(32, 48)    # rows 32-47 (Inter-Company Purchases breakdown)
+
+
+def _hide_rows(ws, rows1):
+    """Hide these 1-indexed rows. Hidden, not deleted, so no row below moves and no formula or
+    cross-sheet reference changes (same convention as `mis_wf6a_plant_sheets._hide_rows` /
+    `mis_wf6a_pl_statements.py`'s rows-77/79/81 fix -- each WF-6A phase keeps its own copy of this
+    helper, per this project's established convention)."""
+    if hasattr(type(ws), "force_hidden_rows"):
+        ws.force_hidden_rows(r - 1 for r in rows1)
+    else:
+        for r in rows1:
+            ws.set_row(r - 1, None, None, {"hidden": True})
+
+
 def _write_section_and_labels(ws, fmt):
     """Writes column A/B (section headers + line labels) once -- shared by every period column,
     independent of single-period vs. multi-period mode."""
@@ -464,12 +486,12 @@ def _write_bs_pl_format(wb, fmt, line_defs_by_key: dict, row_of: dict, pl_inr_li
         ws.set_column(LABEL_COL, LABEL_COL, 45)
         ws.set_column(VALUE_COL, VALUE_COL, 18)
         ws.freeze_panes(0, 2)
+        _hide_rows(ws, HIDDEN_ROWS_1)
+        _hide_rows(ws, HIDDEN_ROWS_2)
         return ws
 
     bs_monthly_history = bs_monthly_history or {}
     rate_by_period = rate_by_period or {}
-    data_rows = [(lk, r1 - 1) for lk, r1 in row_of.items()
-                if line_defs_by_key[lk]["row_type"] not in ("SECTION_HEADER", "SPACER")]
 
     # Customer layout (feedback 2026-11-18 #3, "copy the format which is in the actual sheet"): each month is a block of
     # [USD'K, INR'lakh] starting at column D with one spacer column between blocks (D/E, G/H, J/K, ...); row 2 carries the
@@ -500,11 +522,21 @@ def _write_bs_pl_format(wb, fmt, line_defs_by_key: dict, row_of: dict, pl_inr_li
         rate_ref = stm["rate_cell"](period) if stm else _pl_usd_rate_cell_ref(fiscal_year_periods, period)
         if rate_ref is not None and rate:
             ws.write_formula(_HEADER_ROW0 + 2, usd_col, f"={rate_ref}", fmt["money"], float(rate))   # row 4: the rate used (linked)
+        # BUG FIX (client feedback 2026-11-24, items 3/5/6 -- D29/D51/D55.../D102 "formula not coming
+        # through"): this used to iterate `data_rows`, built from `row_of` -- PL INR's OWN row
+        # numbers for each line_key -- and test `row1 (a PL-INR row number) in computed` where
+        # `computed`'s keys are THIS sheet's (BS PL Format's) own ROW numbers (8, 26, 29, 51, 55...).
+        # The two numberings are unrelated, so a USD cell was only ever written when a PL-INR row
+        # number happened to COINCIDE with a BS PL Format row number that also had a computed value
+        # -- pure coincidence, not a real selection rule, and it also could never reach the Balance
+        # Sheet section at all (BS rows are never PL INR line_keys, so they were never in `row_of`/
+        # `data_rows` in the first place -- hence D102 and every other BS row). Fixed: iterate
+        # `computed`'s own BS PL Format row keys directly (the same 'row' numbers `_write_period_column`
+        # just wrote the INR column against), exactly matching the already-working rows' own pattern
+        # (e.g. D8/D49/D52/D56 before this fix).
         inr_col_letter = wf4mod._col_letter(inr_col)
-        for lk, r0 in data_rows:
-            row1 = r0 + 1
-            if row1 not in computed:
-                continue
+        for row1 in sorted(k for k in computed if isinstance(k, int) and k > 0):
+            r0 = row1 - 1
             value = _usd_value(computed[row1], rate)
             if row1 in computed.get(-1, ()):
                 value = None
@@ -527,6 +559,8 @@ def _write_bs_pl_format(wb, fmt, line_defs_by_key: dict, row_of: dict, pl_inr_li
     if hasattr(type(ws), "force_visible"):
         ws.force_visible(visible_cols)
         ws.force_hidden(hidden_cols)
+    _hide_rows(ws, HIDDEN_ROWS_1)
+    _hide_rows(ws, HIDDEN_ROWS_2)
     return ws
 
 

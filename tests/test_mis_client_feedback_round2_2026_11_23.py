@@ -55,8 +55,10 @@ class TestPlantSheetsHideFinanceCostAndPat:
     def test_rows_are_hidden_and_nothing_else(self):
         wbf, _, _ = r2._plant_wb()
         hid = lambda ws: sorted(r for r, d in ws.row_dimensions.items() if d.hidden)
-        assert hid(wbf["Plant wise"]) == [8, 9]
-        assert hid(wbf["Plant wise P&L"]) == [9, 10]
+        # 2026-11-24 feedback round added row 18 (Plant wise) and rows 6-13/15-16/20 (Plant wise P&L) to the
+        # hidden set (items 1/4/5/6) -- this test's own pin is extended, not relaxed; 8/9 and 9/10 are unchanged.
+        assert hid(wbf["Plant wise"]) == [8, 9, 18]
+        assert hid(wbf["Plant wise P&L"]) == [6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 20]
         assert wbf["Plant wise"]["B8"].value == "Finance Cost" and wbf["Plant wise P&L"]["B10"].value == "PAT"   # hidden, not deleted
 
     def test_no_formula_reads_a_hidden_row(self):

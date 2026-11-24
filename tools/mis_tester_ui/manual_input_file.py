@@ -33,34 +33,41 @@ REQUIRED_KEYS = frozenset({
     "adj_ay13_lakh", "adj_ay22_lakh", "adj_ay27_residual_lakh", "adj_ay33_lakh", "other_income_gl_adj_lakh",
 })
 RECLASS_KEYS = frozenset({"reclass_cogs_direct_lakh", "reclass_lab_lakh", "reclass_forwarding_lakh", "reclass_rd_expenses_lakh"})  # = builder RECLASS_LABELS (pinned by a test)
-OPTIONAL_PREFIXES = ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_")
+# Plant wise Exp typed adjustments (client feedback 2026-11-24): a fixed key list, same shape as RECLASS_KEYS, no plant/month part
+# in the key itself (both are Unit-7-specific; the plant is in the label, not the key, same convention as the reclass_* family).
+PLANT_EXP_KEYS = frozenset({"plant_exp:facility_maint_unit7", "plant_exp:depreciation_unit7"})
+OPTIONAL_PREFIXES = ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_", "qty:", "plant_exp:")
 MAX_ABS_LAKH = 1.0e8          # sanity bound (INR 10 trillion); decimal(19,6) in SQL holds far more, but nothing real is near it
 HISTORY_TOLERANCE = 1e-6
 
 
 def _known_lists():
-    """(plants, japan lines) from the builder's own tables, so a key is checked against what the tab can actually render."""
+    """(plants, japan lines, qty lines) from the builder's own tables, so a key is checked against what the tab can actually render."""
     try:
         import mis_wf6a_manual_entries as me
         import mis_wf6a_plant_sheets as plant
-        return list(plant.LABELS), [k for k, _ in me.JAPAN_LINES]
+        return list(plant.LABELS), [k for k, _ in me.JAPAN_LINES], [k for k, _ in me.QTY_LINES]
     except Exception:  # noqa: BLE001 - structural key checks degrade to prefix checks; SQL still validates
-        return None, None
+        return None, None, None
 
 
-def key_problem(k: str, plants=None, japan=None) -> str | None:
-    """None when `k` is a key the engine knows, else why not. `plants`/`japan` None = only the prefix is checked."""
+def key_problem(k: str, plants=None, japan=None, qty=None) -> str | None:
+    """None when `k` is a key the engine knows, else why not. `plants`/`japan`/`qty` None = only the prefix is checked."""
     if k in REQUIRED_KEYS:
         return None
     if not k.startswith(OPTIONAL_PREFIXES):
         return "unknown input key"
     if k.startswith("reclass_"):                                  # typed reclass: a fixed key list, no plant / month part
         return None if k in RECLASS_KEYS else "unknown typed-reclass key"
+    if k.startswith("plant_exp:"):                                # Plant wise Exp typed adjustment: a fixed key list, same shape
+        return None if k in PLANT_EXP_KEYS else "unknown Plant wise Exp adjustment key"
     kind, _, rest = k.partition(":")
     if kind in ("cogs_rmpm", "cogs_other"):
         return None if (plants is None or rest in plants) else f"'{rest}' is not a known plant"
     if kind == "japan":
         return None if (japan is None or rest in japan) else f"'{rest}' is not a known Japan line"
+    if kind == "qty":
+        return None if (qty is None or rest in qty) else f"'{rest}' is not a known quantity line"
     plant_name, _, month = rest.partition(":")                    # exports_realloc:<plant>:<YYYY-MM>
     if not MONTH_RE.match(month):
         return "the month must be written YYYY-MM"
@@ -128,7 +135,7 @@ def parse(b: bytes, expected_period: str, history: dict | None = None) -> dict:
                              "Use the Manual Entries template or a workbook produced by this engine version.")
         return out
 
-    plants, japan = _known_lists()
+    plants, japan, qty = _known_lists()
     seen: dict[str, str] = {}
     future, earlier_changed = [], []
     for i in range(hdr_idx + 1, len(rows)):
@@ -154,7 +161,7 @@ def parse(b: bytes, expected_period: str, history: dict | None = None) -> dict:
         else:
             out["errors"].append(f"{cell} ({key}): '{raw}' is not a number. Type the amount as a number (no text, no units).")
             continue
-        problem = key_problem(key, plants, japan)
+        problem = key_problem(key, plants, japan, qty)
         if problem:
             out["errors"].append(f"{cell}: input key '{key}' - {problem}. Do not edit the 'Input key' column.")
             continue

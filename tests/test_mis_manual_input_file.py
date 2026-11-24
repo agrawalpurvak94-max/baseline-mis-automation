@@ -124,7 +124,9 @@ class TestTheTwoRequiredListsAgree:
         assert mif.REQUIRED_KEYS == set(me.LABELS)
 
     def test_optional_prefixes_match_the_sql_loader(self):
-        assert mif.OPTIONAL_PREFIXES == ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_")
+        # 2026-11-24: the SQL side moved this allow-list off a hardcoded LIKE chain onto ref.manual_entry_key_prefix
+        # (V0033/R__24), seeded with exactly these same prefixes (plus qty: / plant_exp: for the new key families).
+        assert mif.OPTIONAL_PREFIXES == ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_", "qty:", "plant_exp:")
 
     def test_typed_reclass_keys_match_the_builder_and_are_optional(self):
         import mis_wf6a_manual_entries as me
@@ -132,3 +134,18 @@ class TestTheTwoRequiredListsAgree:
         assert not (mif.RECLASS_KEYS & mif.REQUIRED_KEYS) and not (set(me.RECLASS_LABELS) & me.REQUIRED)
         assert all(mif.key_problem(k) is None for k in mif.RECLASS_KEYS)
         assert mif.key_problem("reclass_other_lakh") == "unknown typed-reclass key"
+
+    def test_plant_exp_adjustment_keys_match_the_builder_and_are_optional(self):
+        import mis_wf6a_manual_entries as me
+        want = {f"plant_exp:{k}" for k, _, _ in me.PLANT_EXP_LINES}
+        assert mif.PLANT_EXP_KEYS == want
+        assert not (mif.PLANT_EXP_KEYS & mif.REQUIRED_KEYS)
+        assert all(mif.key_problem(k) is None for k in mif.PLANT_EXP_KEYS)
+        assert mif.key_problem("plant_exp:something_else") == "unknown Plant wise Exp adjustment key"
+
+    def test_qty_keys_are_checked_against_the_builders_known_lines(self):
+        import mis_wf6a_manual_entries as me
+        qty = [k for k, _ in me.QTY_LINES]
+        assert mif.key_problem("qty:Unit-1", qty=qty) is None
+        assert mif.key_problem("qty:Not-A-Real-Unit", qty=qty) == "'Not-A-Real-Unit' is not a known quantity line"
+        assert mif.key_problem("qty:Unit-1") is None          # qty=None: prefix-only check, same degrade-gracefully behaviour as plants/japan

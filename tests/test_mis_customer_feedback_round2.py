@@ -230,7 +230,11 @@ class TestPlantSheetsCustomerLayout:
         assert v["I16"].value == pytest.approx(10592.0)                         # Unit-7 = 1170
         assert v["M16"].value == pytest.approx(8.0)                             # CO = 1000 + 1010 + 1900 + 1910
         assert v["D29"].value == pytest.approx(1.5)                             # Unit-2 = 1120 (a dormant unit, its own column now)
-        assert v["M29"].value == pytest.approx(120.0)
+        # OBR-14 / PWA-5 (client feedback 2026-11-24, item 3): the client's own reference workbook hard-zeroes the CO
+        # column on every Manufacturing-expense row ("=(...)*0", confirmed from its own formula bar) -- CO's real GL
+        # spend here (100.0 + 20.0 = 120.0) is deliberately NOT shown, matching the client, not the raw GL fold.
+        assert f["M29"].value == "=0"
+        assert v["M29"].value == pytest.approx(0.0)
         assert f["N16"].value == "=SUM(C16:M16)"
         assert v["C23"].value == pytest.approx(914.0 + 3905.0)
 

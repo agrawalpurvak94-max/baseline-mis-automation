@@ -320,6 +320,17 @@ def build(payload: dict) -> bytes:
     budget_cells = _parse(payload.get("wf4_budget_cells") or "[]")
     budget_format = _parse(payload.get("wf4_budget_format") or "{}")      # the upload's own formatting (hidden rows, outline, widths)
 
+    # Manual-entry monthly history (2026-11-24, client feedback item 1 / PL USD items 12+15): each earlier month's OWN
+    # accepted Manual Entries set, keyed by input_key -- lets the "manual_only" PL INR lines (hardcode-driven, no GL
+    # facts) get a real monthly split for EVERY run, not just an April one. Optional: absent -> those lines fall back
+    # to showing only the current period's own YTD figure (the pre-existing April-only behaviour), never invented.
+    manual_entries_history: dict = {}
+    for r in _parse(payload.get("wf4_manual_entries_history") or "[]"):
+        amount = r.get("amount")
+        if amount is None:
+            continue    # a stored-but-never-typed key (e.g. an optional qty:*/plant_exp:* row) -- absent, not zero
+        manual_entries_history.setdefault(r["reporting_period"], {})[r["input_key"]] = float(amount)
+
     # --- Mapping facts: add main_grouping/grouping aliases (mapping module uses these keys) ---
     st_by_gl = {int(r["gl"]): (r.get("short_text") or "") for r in raw_rows}      # facts carry no Short Text; the RAW TB does
     mapping_facts = [
@@ -355,6 +366,7 @@ def build(payload: dict) -> bytes:
             "gl_history": gl_history,
             "plant_exp_history": _parse(payload.get("wf4_plant_exp_history") or "[]"),
             "manual_entries": _parse(payload.get("wf4_manual_entries") or "[]"),     # saved Finance entries (ctl.manual_entry); optional
+            "manual_entries_history": manual_entries_history,                        # {period: {input_key: amount}}; optional
             "budget_cells": budget_cells,
             "budget_format": budget_format,
         },

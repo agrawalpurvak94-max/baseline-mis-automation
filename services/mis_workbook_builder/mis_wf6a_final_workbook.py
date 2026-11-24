@@ -270,6 +270,23 @@ def build(payload: dict) -> bytes:
     #         a precomputed os_row_of so it doesn't need the Operating Statement sheet to
     #         already exist (see _compute_os_row_of's own docstring for why). ----------------
     cogs_refs = ({k: v for k, v in me_plan["refs"].items() if isinstance(k, tuple)} if me_plan else None)
+    if cogs_refs is not None:
+        # client feedback 2026-11-24 item 2 (Plant wise M22, CO Other Income): the client's own CO "Other Income" nets
+        # out the two WF-4 POC reclass hardcodes already captured on Manual Entries (PWA-11/OBR-4) plus a disclosed flat
+        # -10 lakh nudge (PWA-4/OBR-13). Both hardcode refs are string-keyed in me_plan["refs"] (not tuples), so they are
+        # not picked up by the filter above; re-key them here under a tuple so mis_wf6a_plant_sheets.py can read them
+        # the same way it already reads every other cogs_refs entry.
+        for hk in ("adj_ay13_lakh", "adj_ay22_lakh"):
+            ref = (me_plan or {}).get("refs", {}).get(f"hardcode:{hk}")
+            if ref:
+                cogs_refs[("hc", hk)] = ref
+        # client feedback item 12 (Plant wise P&L row 55, CCPC $/1000): the formula needs the run's own stored FX rate
+        # cell, not a hardcoded literal (the reference's own row 55 hardcodes an inconsistent 92.4/84 per column -- not
+        # reproduced, see mis_wf6a_plant_sheets.py).
+        if current_period:
+            rate_ref = (me_plan or {}).get("refs", {}).get(f"rate:{current_period}")
+            if rate_ref:
+                cogs_refs[("rate", current_period)] = rate_ref
     if current_period:
         # Customer layout (round 3, 2026-11-18): tabs in the reference order -- Plant wise P&L, Plant wise, pivot sheet. Sheets are
         # created first (tab order) and filled after, because the P&L re-points into Plant wise's cached twin values.
@@ -278,7 +295,7 @@ def build(payload: dict) -> bytes:
         plant.write_pivot_base(wb)
         pw = plant.write_plant_wise(wb, fmt, wf5p["cfg"], wf4p["unit_order"], wf4p["facts"], current_period, cogs_refs, ws=ws_pw)
         plant.write_plant_wise_pl(wb, fmt, current_period, pw, cogs_refs, ws=ws_pl)
-        plant_exp.write(ws_pe, fmt, wf5p["cfg"], current_period, pw, wf4p.get("plant_exp_history"))
+        plant_exp.write(ws_pe, fmt, wf5p["cfg"], current_period, pw, wf4p.get("plant_exp_history"), manual_refs=cogs_refs)
     else:
         # Backward-compatible fallback (no reporting period): the previous WF-5 presentation.
         os_row_of = _compute_os_row_of(wf5p["cfg"])

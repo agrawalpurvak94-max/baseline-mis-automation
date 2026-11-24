@@ -1,5 +1,18 @@
 -- R__24 (2026-11-20): Manual inputs from the workbook's Manual Entries tab. Tables: V0025 (ctl.manual_input_set / _value, immutable).
 -- Error numbers 50930-50959 are reserved for this file (50937: an upload naming another month, added 2026-11-20). Nothing here updates or deletes a stored set.
+-- 2026-11-24: the allow-list of OPTIONAL key prefixes moved off a hardcoded LIKE chain onto ref.manual_entry_key_prefix (V0033); seeded here
+-- (the same file that owns mis.usp_manual_input_load) so a future optional-key family is one additive INSERT, never another procedure edit.
+
+IF NOT EXISTS (SELECT 1 FROM ref.manual_entry_key_prefix WHERE prefix = N'cogs_rmpm:')
+INSERT ref.manual_entry_key_prefix (prefix, description) VALUES
+ (N'cogs_rmpm:', N'Per-plant RM PM COGS input (2026-11-18, Plant wise / Plant wise P&L).'),
+ (N'cogs_other:', N'Per-plant Other COGS input (2026-11-18, Plant wise / Plant wise P&L).'),
+ (N'japan:', N'Unit-7 Japan carve-out line (2026-11-18, Plant wise P&L).'),
+ (N'exports_realloc:', N'Sales Register Exports re-allocation, per plant per month (2026-11-20).'),
+ (N'reclass\_', N'Typed reclass added to a PL INR line''s own formula (2026-11-23); exact set is closed in Python (manual_input_file.RECLASS_KEYS). Underscore escaped (ESCAPE ''\''): LIKE treats _ as a wildcard.'),
+ (N'qty:', N'Per-plant quantity (lakh units), Plant wise P&L row 53/55 (2026-11-24, client feedback round).'),
+ (N'plant_exp:', N'Typed adjustments added to a Plant wise Exp cell on top of its own live formula (2026-11-24, client feedback round).');
+GO
 
 -- The inputs a run must have (blank is NOT allowed for these: enter 0 when there is none). Single source for load + WF-4.
 CREATE OR ALTER FUNCTION mis.fn_manual_required_keys ()
@@ -54,12 +67,12 @@ BEGIN
     IF EXISTS (SELECT 1 FROM @v GROUP BY input_key HAVING COUNT(*) > 1)
         THROW 50934, N'mis.usp_manual_input_load: the same input appears more than once.', 1;
 
-    -- unknown keys are refused (a typo must never be silently ignored)
+    -- unknown keys are refused (a typo must never be silently ignored). The optional-key allow-list is ref.manual_entry_key_prefix
+    -- (V0033, seeded above) instead of a hardcoded LIKE chain.
     DECLARE @unknown nvarchar(max) = (
-        SELECT STRING_AGG(input_key, N', ') FROM @v
-        WHERE input_key NOT IN (SELECT k FROM mis.fn_manual_required_keys())
-          AND input_key NOT LIKE N'cogs_rmpm:%' AND input_key NOT LIKE N'cogs_other:%'
-          AND input_key NOT LIKE N'japan:%' AND input_key NOT LIKE N'exports_realloc:%' AND input_key NOT LIKE N'reclass[_]%');
+        SELECT STRING_AGG(v.input_key, N', ') FROM @v v
+        WHERE v.input_key NOT IN (SELECT k FROM mis.fn_manual_required_keys())
+          AND NOT EXISTS (SELECT 1 FROM ref.manual_entry_key_prefix p WHERE v.input_key LIKE p.prefix + N'%' ESCAPE N'\'));
     IF @unknown IS NOT NULL
     BEGIN
         DECLARE @m1 nvarchar(2048) = N'mis.usp_manual_input_load: unknown input key(s) - refused: ' + @unknown;
@@ -179,5 +192,40 @@ BEGIN
 
     SELECT set_id = @new, origin = CASE WHEN @src IS NULL THEN 'EMPTY' ELSE 'CARRIED_FORWARD' END,
            carried_from = @src_period, created = CAST(1 AS bit);
+END
+GO
+
+-- Client feedback 2026-11-24, PL INR item 1 / PL USD items 12+15: the "manual_only" hardcode-driven PL INR lines
+-- (no GL facts -- e.g. intercompany_sales_usd_lakh, meiji_sales_lakh) had a monthly Actual split ONLY for an
+-- April run (kc==0, the YTD figure IS the April figure -- an identity); from May onward every earlier month's
+-- cell AND the current month's own cell were left blank, because no history existed for these hardcode keys the
+-- way mis.usp_wf6_get_gl_history already supplies for GL-fact-driven lines. Root cause confirmed against the
+-- real client May workbook: its own D8/D9 (April) and F8/F9 (May) both carry real split figures, proving the
+-- split IS computable -- each earlier month's own ctl.manual_input_set already recorded that month's own
+-- "Cumulative YTD" figure for the key, which is exactly the value that belongs in that earlier month's column
+-- (same identity the kc==0 branch already uses, generalized). Same fy_start_period/through_period convention as
+-- mis.usp_wf6_get_gl_history/_get_pl_inr_history (R__23); one row per (period, input_key) using each period's
+-- OWN latest accepted set (never a different period's set, same rule as mis.usp_manual_input_values).
+CREATE OR ALTER PROCEDURE mis.usp_wf6_get_manual_input_history
+    @fy_start_period nvarchar(7),
+    @through_period  nvarchar(7)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @fy_start_period IS NULL OR @through_period IS NULL OR @fy_start_period > @through_period
+        THROW 50950, N'mis.usp_wf6_get_manual_input_history: @fy_start_period and @through_period must both be given, with @fy_start_period <= @through_period.', 1;
+
+    ;WITH ranked_sets AS (
+        SELECT s.set_id, s.reporting_period,
+               ROW_NUMBER() OVER (PARTITION BY s.reporting_period ORDER BY s.set_id DESC) AS rn
+          FROM ctl.manual_input_set s
+         WHERE s.reporting_period BETWEEN @fy_start_period AND @through_period
+    )
+    SELECT rs.reporting_period, v.input_key, v.amount
+      FROM ranked_sets rs
+      JOIN ctl.manual_input_value v ON v.set_id = rs.set_id
+     WHERE rs.rn = 1
+     ORDER BY rs.reporting_period, v.input_key;
 END
 GO

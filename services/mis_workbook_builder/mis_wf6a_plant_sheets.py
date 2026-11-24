@@ -55,9 +55,25 @@ PW_ROWS = [
     (41, "total_expenses", None, "Total Expenses"), (43, "gross_profit", None, "Gross Profit"), (44, "cash_profit", None, "Cash profit "),
 ]
 # Finance Cost / PAT rows: no source and no figures in the client's own sheets -> hidden (client 2026-11-23)
-PW_HIDDEN_ROWS = (8, 9)          # Plant wise
-PL_HIDDEN_ROWS = (9, 10)         # Plant wise P&L
+# 2026-11-24 (client feedback round, item 1/4/5/6): row 18 (Hedging, Plant wise) and the Plant wise P&L summary block
+# (rows 6-13) plus the two blank gap rows before the "Sales" header (15-16) and the Hedging row (20) also have no
+# source and no figures in the client's own sheets -- hidden, not deleted, same convention and same reason as rows
+# 8/9/9/10 before them. Row 20 ("remove row 20") IS present, labelled, in the client's own reference workbook too
+# (checked directly: `Plant wise P&L`!B20 = "Hedging / Realized Gain/ (loss)") -- it is not structurally absent there,
+# so "remove" is read the same way every other "remove"/"hide" item in this project is: hide it.
+PW_HIDDEN_ROWS = (8, 9, 18)          # Plant wise
+PL_HIDDEN_ROWS = (6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 20)         # Plant wise P&L
 INCOME_KEYS = {"exports", "domestic", "toll_manufacturing", "product_development", "export_incentives", "other_income"}
+MFG_EXPENSE_KEYS = {"mfg_manpower", "mfg_energy", "mfg_facility", "mfg_lab", "mfg_consumables", "mfg_admin", "mfg_conversion"}
+# OBR-14 / PWA-5 (client feedback item 3/9, 2026-11-24): the client's own CO column is hard-zeroed on every
+# Manufacturing-expense detail row ("=(...)/100000*0", read directly from the reference workbook's own formula bar --
+# every one of rows 29-35 column M carries this exact *0 suffix). This is the SAME OBR-14 override the shared WF-5
+# config (`exclude_profitcentres_from_mfg_expense`) already discloses and deliberately leaves `apply: false` for the
+# STANDALONE WF-5 tabs ("WF-5 shows CO's real spend so Total reconciles" -- a different presentation's own choice,
+# untouched here). The final workbook's `Plant wise`/`Plant wise P&L` are a SEPARATE presentation this module owns
+# end to end, and the client has now explicitly confirmed (this feedback round) that THIS presentation should match
+# their own sheet -- so it is applied here, unconditionally, for these profit centres only.
+OBR14_ZERO_PCS = ("1000", "1010", "1900", "1910")
 
 
 def _title(period: str) -> str:
@@ -134,8 +150,34 @@ def write_plant_wise(wb, fmt, cfg: dict, unit_order: list, facts: list, period: 
             terms, sign = specs[key]
             sp = "-" if key in INCOME_KEYS else ""
             for ci, (lab, pcs) in enumerate(COLS):
+                if key in MFG_EXPENSE_KEYS and set(pcs) == set(OBR14_ZERO_PCS):
+                    # OBR-14 / PWA-5 (client feedback item 3/9): the client's own CO column is hard-zeroed on every
+                    # Manufacturing-expense detail row -- reproduce that exactly, not the real GL spend.
+                    put(r, C0 + ci, "=0", 0.0)
+                    continue
                 f = wf5._unit_sum_formula_for_column(terms, {"profit_centres": [pc for pc in pcs if pc in unit_order]}, unit_order, sp)
                 v = _fold(facts, terms, pcs, sign)
+                if key == "other_income" and lab == "CO" and cogs_refs:
+                    # Client feedback item 2 (M22): the client's own CO "Other Income" (PWA-4/PWA-11, OBR-4/OBR-13)
+                    # (a) does NOT include the cross-section "Non Operational Income" fold term at all for CO -- only
+                    #     for CO; rebuild the formula/value from the Sales-only term, dropping the cross-section, and
+                    # (b) nets out the two WF-4 POC reclass hardcodes already captured on Manual Entries (adj_ay13 =
+                    #     EPCG, adj_ay22 = asset-sale profit) plus a disclosed flat -10 lakh nudge (PWA-4) that has no
+                    #     identifiable source beyond the client's own formula bar -- reproduced as a literal because it
+                    #     is already a disclosed, confirmed constant (not invented here), never a new one.
+                    co_terms = terms[:1]
+                    f = wf5._unit_sum_formula_for_column(co_terms, {"profit_centres": [pc for pc in pcs if pc in unit_order]}, unit_order, sp)
+                    v = _fold(facts, co_terms, pcs, sign)
+                    extra_addrs = []
+                    for hk in ("adj_ay13_lakh", "adj_ay22_lakh"):
+                        ref = cogs_refs.get(("hc", hk))
+                        if ref:
+                            extra_addrs.append(ref[0])
+                            v -= (ref[1] or 0.0)
+                    v -= 10.0
+                    if extra_addrs:
+                        f += f"-SUM({','.join(extra_addrs)})"
+                    f += "-10"
                 if key == "exports" and cogs_refs:
                     # Sales Register export re-allocation (Manual Entries C3): plants gain what they are entered, CO gives up the total
                     if lab == "CO":
@@ -222,8 +264,16 @@ PLR = [
     (44, "link", 39, "Depreciation", None),
     (46, "totexp", None, "Total Expenses", None), (48, "np", None, "Net Profit", None), (49, "npp", None, "Net Profit %", None),
     (50, "cp", None, "Cash profit ", None), (51, "cpp", None, "Cash profit  %", None),
-    (53, "text", None, "Qty. in lakhs", None), (55, "text", None, "CCPC $ / 1000", None),
+    (53, "qty", None, "Qty. in lakhs", None), (55, "ccpc", None, "CCPC $ / 1000", None),
 ]
+# Client feedback 2026-11-24 item 7/8: the client's own Warehouse (CO) column at these two rows is a LITERAL 0, not a
+# link to 'Plant wise' (checked directly: `Plant wise P&L`!J23 and !J24 are bare numeric 0 cells, not formulas,
+# while every other row in that column IS a "='Plant wise'!M.." formula) -- reproduced exactly, not guessed.
+PL_WAREHOUSE_ZERO_ROWS = {23, 24}
+PL_WAREHOUSE_COL = 9           # J
+# Client feedback item 12: quantity input keys for row 53, keyed by data-column index (0-indexed Plant wise P&L col).
+QTY_COL_KEYS = {2: "Unit-1", 3: "Unit-3", 6: "Unit-8"}         # C, D, G -- plain per-plant inputs
+QTY_TOTAL_COLS = (2, 3, 4, 6)                                   # Total (row 53/55 col L) = C+D+E+G, matching the reference's own formula verbatim (never includes F/Japan, which is already netted into E)
 
 
 def write_plant_wise_pl(wb, fmt, period: str, pw: dict, manual_refs: dict | None, ws=None):
@@ -258,7 +308,70 @@ def write_plant_wise_pl(wb, fmt, period: str, pw: dict, manual_refs: dict | None
                 V[(r, c0)] = "N/A"
                 ws.write_string(r - 1, c0, "N/A")
             continue
-        for c0 in data_cols + [PL_TOT]:
+        if kind == "qty":
+            # Client feedback item 12: typed Manual Entries input (no source system holds quantity at all). C/D/G are
+            # plain per-plant inputs; E (Unit-7 Non-Japan) = the Unit-7 TOTAL input less the Japan input (same split
+            # convention as every other Unit-7 Non-Japan/Japan pair on this sheet); Total = C+D+E+G only, verbatim
+            # from the reference's own `=+C53+D53+E53+G53` (Japan is already netted into E, so it is never added again).
+            total_ref = (manual_refs or {}).get(("qty", "Unit-7-total"))
+            japan_ref = (manual_refs or {}).get(("qty", "Unit-7-japan"))
+            for c0 in data_cols:
+                if c0 in QTY_COL_KEYS:
+                    ref = (manual_refs or {}).get(("qty", QTY_COL_KEYS[c0]))
+                    if ref and ref[1] is not None:
+                        put(r, c0, f"=N({ref[0]})", round(ref[1], 6))
+                    else:
+                        V[(r, c0)] = "N/A"
+                        ws.write_string(r - 1, c0, "N/A")
+                elif c0 == JAPAN_COL:
+                    if japan_ref and japan_ref[1] is not None:
+                        put(r, c0, f"=N({japan_ref[0]})", round(japan_ref[1], 6))
+                    else:
+                        V[(r, c0)] = "N/A"
+                        ws.write_string(r - 1, c0, "N/A")
+                elif c0 == 4:
+                    if total_ref and total_ref[1] is not None:
+                        jv = japan_ref[1] if (japan_ref and japan_ref[1] is not None) else 0.0
+                        jref = japan_ref[0] if (japan_ref and japan_ref[1] is not None) else "0"
+                        put(r, c0, f"={total_ref[0]}-{jref}", round(total_ref[1] - jv, 6))
+                    else:
+                        V[(r, c0)] = "N/A"
+                        ws.write_string(r - 1, c0, "N/A")
+                else:
+                    V[(r, c0)] = "N/A"
+                    ws.write_string(r - 1, c0, "N/A")
+            tot_vals = [V.get((r, cc)) for cc in QTY_TOTAL_COLS]
+            put(r, PL_TOT, f"=+{'+'.join(L(cc) + str(r) for cc in QTY_TOTAL_COLS)}",
+                round(sum(tot_vals), 6) if all(_num(x) for x in tot_vals) else "N/A")
+            continue
+        if kind == "ccpc":
+            # Client feedback item 12: CCPC $/1000 = (Total mfg expense excl. Depreciation... per the reference's own
+            # formula, (row41 Total + row44 Depreciation)) / Qty(row53) * 1000, converted to USD at the run's own
+            # stored FX rate cell -- NOT the client's own hardcoded per-column literal (their own sheet uses 92.4 on
+            # most columns but 84 on SC, and SC's row 53 is blank there, so that column's own formula is a live
+            # #DIV/0! in the reference itself; neither inconsistency is reproduced here, by design -- see report).
+            rate_ref = (manual_refs or {}).get(("rate", period))
+            for c0 in data_cols + [PL_TOT]:
+                if c0 == JAPAN_COL:
+                    # the reference's own F55 is a literal 0 (CCPC is not meaningful for the Japan sub-split alone)
+                    V[(r, c0)] = 0.0
+                    ws.write_number(r - 1, c0, 0, fmt["money"])
+                    continue
+                if c0 not in (QTY_TOTAL_COLS + (PL_TOT,)):
+                    V[(r, c0)] = "N/A"
+                    ws.write_string(r - 1, c0, "N/A")
+                    continue
+                c = L(c0)
+                num, den = V.get((41, c0)), V.get((44, c0))
+                qty = V.get((53, c0))
+                if rate_ref and rate_ref[1] not in (None, 0) and _num(num) and _num(den) and _num(qty) and qty != 0:
+                    put(r, c0, f"=IFERROR(({c}41+{c}44)/{c}53*1000/{rate_ref[0]},\"N/A\")",
+                        round((num + den) / qty * 1000 / rate_ref[1], 6))
+                else:
+                    V[(r, c0)] = "N/A"
+                    ws.write_string(r - 1, c0, "N/A")
+            continue
+        for c0 in (2, 3, 5, 4, 6, 7, 8, 9, 10, PL_TOT):
             c = L(c0)
             g = lambda rr, cc=c0: V.get((rr, cc))
             g0 = lambda rr, cc=c0: (V.get((rr, cc)) if _num(V.get((rr, cc))) else 0.0)
@@ -283,6 +396,10 @@ def write_plant_wise_pl(wb, fmt, period: str, pw: dict, manual_refs: dict | None
                         ws.write_number(r - 1, c0, 0, fmt["money"])
                         continue
                     put(r, c0, f"=N({ref[0]})" if ref else "=0", (ref[1] or 0.0) if ref else 0.0)
+                    continue
+                if c0 == PL_WAREHOUSE_COL and r in PL_WAREHOUSE_ZERO_ROWS:
+                    # Client feedback item 7/8: the client's own Warehouse column is a literal 0 here, not a link.
+                    put(r, c0, "=0", 0.0)
                     continue
                 pw_v = PV.get((src, PLC[c0]))
                 pf = f"{pwq}{L(PLC[c0])}{src}"

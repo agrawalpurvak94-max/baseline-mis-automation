@@ -10,6 +10,16 @@ Contents (nothing invented -- every row comes from an existing, documented sourc
   B. Monthly FX rates (INR per USD), one per elapsed month, values as supplied by the owner/UI (blank = not entered).
   C. Items awaiting a customer decision (RMPM costs, sales register): listed as text only -- there is no input cell, so
      nothing can read an undefined value.
+  C4 (added 2026-11-24, client feedback round): per-plant Quantity (lakh units) for Plant wise P&L row 53 ("Qty. in
+     lakhs") and, through it, row 55 ("CCPC $ / 1000") -- no source system holds quantity at all, not even GL, so
+     every value is typed here, same class as the Japan carve-out. `qty:*` is now a fully supported upload key
+     (ref.manual_entry_key_prefix, V0033/R__24; tools/mis_tester_ui/manual_input_file.py OPTIONAL_PREFIXES) -- round-trips
+     through SQL and carries forward like every other optional key.
+  C5 (added 2026-11-24, client feedback round): two typed Plant wise Exp adjustments (Unit-7 Facility Maintenance,
+     Unit-7 Depreciation) -- the client's own hand-typed tweaks on that sheet (a +8 lakh Facility Maintenance figure
+     and a Depreciation reclass referencing the client's own AY14/AY34 cells) have no GL-level source, so they are
+     typed here and ADDED to the live formula on `Plant wise Exp` (mis_wf6a_plant_exp.py), never replacing it -- the
+     same "ADD, don't replace" convention as the A2 typed reclasses on PL INR.
 
 `plan()` is pure (it fixes every cell address so other writers can reference them before this sheet is created);
 `write()` renders it. Display only -- no business calculation lives here.
@@ -37,6 +47,23 @@ MONTH_NAME = {1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "May", 6: "Jun", 7: "Ju
 JAPAN_LINES = (("exports", "Exports"), ("domestic", "Domestic"), ("toll_manufacturing", "Toll Manufacturing"),
                ("product_development", "Product Development"), ("export_incentives", "Export Incentives"),
                ("other_income", "Other Income"), ("cogs_rmpm", "COGS - RMPM"))
+
+# Quantity inputs for Plant wise P&L row 53 ("Qty. in lakhs"), client feedback 2026-11-24 item 12 (PWA-9, "NOT IN SCOPE"
+# until now): no source system holds quantity at all (not even in Current month PL), so every value here is a typed
+# input, same class as the Japan carve-out above. "Unit-7-total"/"Unit-7-japan" mirror the reference's own split (its
+# E53 = a hardcoded TOTAL minus a hardcoded Japan figure; row 55's CCPC formula needs the Unit-7 TOTAL, not the
+# Non-Japan remainder, so both are kept as separate inputs rather than only storing the already-net figure).
+QTY_LINES = (("Unit-1", "Unit-1"), ("Unit-3", "Unit-3"), ("Unit-7-total", "Unit-7 (total, before the Japan carve-out)"),
+             ("Unit-7-japan", "Unit-7 - Japan portion"), ("Unit-8", "Unit-8"))
+
+# Plant wise Exp typed adjustments, client feedback 2026-11-24: the client's own hand-typed tweaks on that sheet have no
+# GL-level source (a +8 lakh Facility Maintenance figure on Unit-7; a Depreciation reclass referencing the client's own
+# AY14/AY34 cells, also Unit-7). Cumulative YTD INR lakh, ADDED to the line's own live formula (mis_wf6a_plant_exp.py) --
+# never replacing it, same convention as the A2 typed reclasses above. Optional: blank = 0.
+PLANT_EXP_LINES = (("facility_maint_unit7", "Facility Maintenance - Unit-7 adjustment",
+                     "Cumulative YTD, INR lakh, ADDED to 'Plant wise Exp' Facility Maintenance / Unit-7. Client's own hand-typed figure (reference: +8)."),
+                    ("depreciation_unit7", "Depreciation - Unit-7 adjustment",
+                     "Cumulative YTD, INR lakh, ADDED to 'Plant wise Exp' Depreciation / Unit-7. Client's own hand-typed reclass (reference: client cells AY14/AY34)."))
 
 
 def _period_label(p: str) -> str:
@@ -80,6 +107,13 @@ def catalogue(current_period: str, plants: list | None = None, periods: list | N
         for key, nm in JAPAN_LINES:
             out.append({"skey": f"japan:{key}", "speriod": current_period, "label": f"Japan - {nm}", "unit": "INR lakh", "kind": "YTD",
                         "default": None, "group": "C2. Unit-7 Japan carve-out", "purpose": "Part of Unit-7's figure that belongs to Japan (blank = 0)."})
+        for key, nm in QTY_LINES:
+            out.append({"skey": f"qty:{key}", "speriod": current_period, "label": f"Qty - {nm}", "unit": "Lakh units", "kind": "YTD",
+                        "default": None, "group": "C4. Quantity (lakh units) - Plant wise P&L row 53",
+                        "purpose": "No source system holds quantity; typed input, blank shows N/A on row 53/55 (CCPC)."})
+        for key, lbl, why in PLANT_EXP_LINES:
+            out.append({"skey": f"plant_exp:{key}", "speriod": current_period, "label": lbl, "unit": "INR lakh", "kind": "YTD",
+                        "default": None, "group": "C5. Plant wise Exp adjustments (optional)", "purpose": why})
         for pl in plants:
             if pl == "CO":
                 continue
@@ -232,6 +266,31 @@ def plan(wf4p: dict, plants: list | None = None) -> dict:
                          "feeds": "Plant wise P&L: Unit-7 Non-Japan and Japan columns"})
             r += 1
         r += 1
+        rows.append({"r": r, "kind": "section", "text": "C4. Quantity (lakh units) - Plant wise P&L row 53 ('Qty. in lakhs'); no source system holds this at "
+                                                        "all (not even GL), so it is typed here. Blank = N/A on row 53 and row 55 (CCPC)."})
+        r += 1
+        for key, nm in QTY_LINES:
+            addr = f"'{SHEET}'!$C${r}"
+            val, stat = _resolve(saved, cur, f"qty:{key}", None)
+            refs[("qty", key)] = (addr, val)
+            rows.append({"r": r, "kind": "input", "item": f"Qty - {nm}", "period": f"YTD to {_period_label(cur) if cur else ''}",
+                         "amount": val, "status": stat, "skey": f"qty:{key}", "speriod": cur, "unit": "Lakh units", "mand": "No", "key": f"qty:{key}",
+                         "purpose": "Quantity produced/sold, lakh units. No source system (not even GL) holds this; blank = N/A.",
+                         "feeds": "Plant wise P&L row 53 (Qty. in lakhs) and row 55 (CCPC $ / 1000)"})
+            r += 1
+        r += 1
+        rows.append({"r": r, "kind": "section", "text": "C5. Plant wise Exp adjustments (INR lakh) - the client's own hand-typed tweaks on 'Plant wise Exp'; "
+                                                        "ADDED to that sheet's own live formula (blank = 0), never replacing it"})
+        r += 1
+        for key, lbl, why in PLANT_EXP_LINES:
+            addr = f"'{SHEET}'!$C${r}"
+            val, stat = _resolve(saved, cur, f"plant_exp:{key}", None)
+            refs[("plant_exp", key)] = (addr, val)
+            rows.append({"r": r, "kind": "input", "item": lbl, "period": f"YTD to {_period_label(cur) if cur else ''}",
+                         "amount": val, "status": stat, "skey": f"plant_exp:{key}", "speriod": cur, "unit": "INR lakh", "mand": "No", "key": f"plant_exp:{key}",
+                         "purpose": why, "feeds": "Plant wise Exp (ADDED to the current month's own cell)"})
+            r += 1
+        r += 1
         rows.append({"r": r, "kind": "section", "text": "C3. Sales Register - Exports re-allocation per plant, by month (INR lakh) - the customer's own sheet adds these to "
                                                         "each plant's Exports and takes the total off CO; blank = none entered"})
         r += 1
@@ -301,7 +360,9 @@ def write(wb, plan_: dict):
             ws.write_string(r0, COL_PURPOSE, row["purpose"], wrap)
             ws.write_string(r0, COL_FEEDS, row["feeds"], wrap)
             ws.write_string(r0, 7, row.get("status") or "", wrap)
-            ws.write_string(r0, 8, row.get("skey") or "", txt)          # only real input keys: the upload reader refuses anything else
+            # only real, upload-supported input keys: the revision-phase reader refuses anything else (`no_reupload`
+            # rows, e.g. the Qty section, have no SQL column yet -- blank here so they are silently skipped, not refused)
+            ws.write_string(r0, 8, "" if row.get("no_reupload") else (row.get("skey") or ""), txt)
         else:
             ws.write_string(r0, COL_ITEM, row["item"], wrap)
             for c in (COL_PERIOD, COL_AMOUNT, COL_UNIT, COL_MAND):

@@ -40,7 +40,7 @@ def _defs():
     return out
 
 
-def _payload(current="2026-07", hist_missing=(), n_budget_rows=110):
+def _payload(current="2026-07", hist_missing=(), n_budget_rows=110, manual_hist=None):
     defs = _defs()
     periods = ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02", "2027-03"]
     periods = periods[: periods.index(current) + 1]
@@ -57,7 +57,8 @@ def _payload(current="2026-07", hist_missing=(), n_budget_rows=110):
             "poc_hardcodes": {k: v for k, v in CFG["poc_hardcodes"].items() if isinstance(v, dict)}, "facts": [],
             "budget_rows": budget_rows, "pl_inr_monthly_history": hist, "pl_inr_fiscal_year_periods": periods,
             "pl_inr_current_period": current, "pl_usd_rate_history": {"2026-04": 87, "2026-05": 89, "2026-06": 93},
-            "pl_usd_current_rate": 93, "pl_usd_budget_rate": 85, "unit_order": []}
+            "pl_usd_current_rate": 93, "pl_usd_budget_rate": 85, "unit_order": [],
+            "manual_entries_history": manual_hist or {}}
 
 
 def _build(p):
@@ -304,10 +305,29 @@ class TestCumulativeActualsBecomeMonthlyMovements:
 
 class TestManualLinesAndSubtotals:
     def test_manual_lines_read_manual_entries_and_have_no_invented_monthly_split(self, jul):
+        # Client feedback 2026-11-24 item 1 (the May-run regression): a manual-only line's earlier-month cells are no
+        # longer left BLANK -- they show "N/A" (a disclosed gap, same convention as a pivot-driven line's missing
+        # history) when this test's fixture carries no manual_entries_history for those periods. A real run with that
+        # history populated instead shows real split figures (test_manual_lines_split_by_month_when_history_available
+        # below) -- never an invented number either way.
         f, v, _, plan = jul
         r = st.ROW_MAP["intercompany_sales_usd"]
         assert f["PL INR "][f"AT{r}"].value == plan["refs"]["hardcode:intercompany_sales_usd_lakh"][0].join(["=", ""])
-        assert f["PL INR "][f"D{r}"].value is None and f["PL INR "][f"J{r}"].value is None
+        assert f["PL INR "][f"D{r}"].value == "N/A" and v["PL INR "][f"J{r}"].value == "N/A"
+
+    def test_manual_lines_split_by_month_when_history_available(self):
+        # Client feedback 2026-11-24 item 1 fix: when manual_entries_history DOES carry each earlier month's own
+        # accepted value for the hardcode key, the earlier-month cells show that real figure (not "N/A"), and the
+        # current month is the balancing figure (this period's own YTD minus the sum of the earlier months) -- the
+        # same pattern as the real May engine run vs. the real client May workbook that exposed the regression.
+        key = "intercompany_sales_usd_lakh"
+        hist = {"2026-04": {key: 100.0}, "2026-05": {key: 250.0}, "2026-06": {key: 450.0}}
+        f, v, _, plan = _build(_payload(manual_hist=hist))
+        r = st.ROW_MAP["intercompany_sales_usd"]
+        at = plan["refs"][f"hardcode:{key}"][1]
+        assert [v["PL INR "][f"{c}{r}"].value for c in "DFH"] == [100.0, 250.0, 450.0]
+        assert v["PL INR "][f"J{r}"].value == pytest.approx(at - 800.0)
+        assert f["PL INR "][f"J{r}"].value == f'=IF(COUNT(D{r},F{r},H{r})=3,AT{r}-SUM(D{r},F{r},H{r}),"N/A")'
 
     def test_subtotals_ignore_manual_members_and_the_check_column_shows_the_gap(self, jul):
         f, v, _, plan = jul

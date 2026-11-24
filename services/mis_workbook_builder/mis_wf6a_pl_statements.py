@@ -124,6 +124,13 @@ def component_from_mapping(comp: dict, facts: list, all_pairs: set):
     "gl-fallback" with the previous GL-wise SUMIF, so a number is never silently dropped or invented."""
     sel = [f for f in facts if f["section"] == comp["section"] and (comp["mapping"] == "*" or f["op_mapping"] == comp["mapping"])]
     if not sel:
+        if comp["section"] == "Tax" and comp["mapping"] == "Tax":
+            # Client feedback 2026-11-24 item 6: PL INR AT76 (Tax) was a pasted "=(0)" whenever this period has no
+            # fact classified Main grouping/Grouping = Tax/Tax (e.g. no Tax GL posted yet, same as every real April
+            # run) -- the client's own reference AT76 is still a live SUMIF against the 'Mapping ' sheet's PT_Mapping3
+            # pivot, which safely evaluates to 0 with no match (never a dead pasted number). See
+            # mis_wf6a_mapping.other_main_sumif_term's own docstring for why GETPIVOTDATA cannot be used here instead.
+            return mapping.other_main_sumif_term(comp["mapping"]), "mapping-other"
         return "0", "empty"
     pairs = {(f["op_main"], f["op_mapping"]) for f in sel}
     gls = {int(f["gl"]) for f in sel}
@@ -195,6 +202,7 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
     xwalk = wf4p["crosswalk_by_key"]
     facts = wf4p["facts"]
     hist = wf4p.get("pl_inr_monthly_history") or {}
+    manual_hist = wf4p.get("manual_entries_history") or {}   # {period: {input_key: amount}} -- client feedback 2026-11-24 item 1
     cur = wf4p.get("pl_inr_current_period")
     periods = list(wf4p.get("pl_inr_fiscal_year_periods") or ([cur] if cur else []))
     if cur and cur not in periods:
@@ -341,16 +349,43 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
             for k in elapsed:
                 V[(r, m_act(k))] = 0.0
                 ws.write_number(r - 1, m_act(k), 0.0)
-        elif manual_only and kc == 0:
-            # April (kc=0) has no earlier month, so the YTD figure IS the April actual -- not a split, an identity.
-            put(r, m_act(0), f"={L(AT_COL)}{r}", V[(r, AT_COL)])
-            ws.write_comment(r - 1, B_COL, "Manual YTD entry from 'Manual Entries'. Shown here because the run month is "
-                             "April (YTD = the month itself); from May onward this cell is left blank (not invented) and "
-                             "the AU check column carries the unsplit YTD amount instead.", {"width": 300, "height": 90})
-        elif manual_only and kc >= 0:
-            ws.write_comment(r - 1, B_COL, "Manual YTD entry from 'Manual Entries'. The source has no monthly split, so the "
-                             "monthly cells are left blank (not invented); the AU check column shows this unsplit YTD amount.",
-                             {"width": 300, "height": 90})
+        elif manual_only:
+            # Client feedback 2026-11-24 item 1 (regression found checking May's engine output): the OLD code only ever
+            # filled the current month's own cell when kc==0 (April), because the YTD figure IS the April actual there --
+            # not a split, an identity -- and left EVERY month blank for any later run, reasoning that no monthly split
+            # exists for these hardcode-driven lines (no GL facts to pivot). That reasoning missed that one DOES exist:
+            # each EARLIER month's own accepted Manual Entries set already recorded ITS OWN "Cumulative YTD" figure for
+            # this key (mis.usp_wf6_get_manual_input_history, R__24) -- the exact value that belongs in that earlier
+            # month's column, by the same identity the kc==0 case already relied on. Confirmed against the real client
+            # May workbook: its own D8 (April's figure, read back unchanged) and F8 (May's own balancing figure, YTD
+            # minus April) both carry real numbers, not blanks. Generalizes the April-only fix to every run month.
+            hk = ld["hardcode_key"]
+            for k in elapsed:
+                if k == kc:
+                    continue
+                p = periods[k] if k < len(periods) else None
+                v = (manual_hist.get(p) or {}).get(hk) if p else None
+                if v is None:
+                    V[(r, m_act(k))] = "N/A"
+                    ws.write_string(r - 1, m_act(k), "N/A")
+                else:
+                    fv = round(float(v), 4)
+                    V[(r, m_act(k))] = fv
+                    ws.write_number(r - 1, m_act(k), fv)
+            if kc == 0:
+                # April has no earlier month, so the YTD figure IS the April actual -- not a split, an identity.
+                put(r, m_act(0), f"={L(AT_COL)}{r}", V[(r, AT_COL)])
+            else:
+                prior = [f"{L(m_act(j))}{r}" for j in range(kc)]
+                pv = [V.get((r, m_act(j))) for j in range(kc)]
+                ok = all(_is_num(x) for x in pv)
+                put(r, m_act(kc), f"=IF(COUNT({','.join(prior)})={kc},{L(AT_COL)}{r}-SUM({','.join(prior)}),\"N/A\")",
+                    V[(r, AT_COL)] - sum(pv) if ok else "N/A")
+            ws.write_comment(r - 1, B_COL, "Manual YTD entry from 'Manual Entries'. Each earlier month's own saved value "
+                             "(ctl.manual_input_set) fills that month's cell; the current month is the balancing figure "
+                             "(this period's YTD minus the sum of earlier months). A month with no saved value shows N/A, "
+                             "never an invented number -- the AU check column exposes any remaining gap.",
+                             {"width": 320, "height": 100})
         elif rt == "SUBTOTAL":
             # Members that are manual YTD-only lines have no monthly cell: they are left out of the monthly sum (the AU
             # check column exposes the unsplit YTD). "N/A" only when a member that SHOULD have a monthly value does not.
@@ -415,10 +450,14 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
     # delete would renumber every row below and every cross-sheet reference keyed off ROW_MAP (PL USD's usd_row()
     # offset, BS PL Format, the Mapping pivot) -- that is a layout change needing its own sign-off, not a quick patch.
     # Hiding gives the client the same visual result (no blank line) without moving a single formula reference.
+    # Client feedback 2026-11-24 item 5: row 51 (the blank spacer between Forwarding/Distribution and R & D
+    # Expenses, never in ROW_MAP -- see TestLayout's own list of spacer rows) is hidden in the client's own
+    # reference workbook (confirmed directly: its row_dimensions report hidden=True) -- same hide-not-delete
+    # convention as rows 77/79/81 below, so it joins that same set rather than getting its own code path.
     if hasattr(type(ws), "force_hidden_rows"):
-        ws.force_hidden_rows((76, 78, 80))    # rows 77, 79, 81 (0-indexed)
+        ws.force_hidden_rows((50, 76, 78, 80))    # rows 51, 77, 79, 81 (0-indexed)
     else:                                      # plain worksheet (no customer profile registered)
-        for r0 in (76, 78, 80):
+        for r0 in (50, 76, 78, 80):
             ws.set_row(r0, None, None, {"hidden": True})
     out = {"row_of": row_of, "inr_value": V, "at_source": at_source, "act_col": lambda p: L(m_act(month_k(p))),
            "rate_cell": lambda p: None, "ws": ws}

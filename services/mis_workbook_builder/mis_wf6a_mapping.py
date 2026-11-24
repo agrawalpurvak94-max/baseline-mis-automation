@@ -752,6 +752,27 @@ def getpivotdata_terms(function: str, pairs, all_pairs):
     return terms
 
 
+def other_main_sumif_term(grouping_label: str) -> str:
+    """SUMIF the PT_Mapping3 'Other' pivot's Grouping column (Non Operational Income / Finance / Tax /
+    Depreciation) for `grouping_label`'s TBL total -- for a PL INR DETAIL component whose classification has ZERO
+    matching facts this period (e.g. no Tax GL posted yet), so `getpivotdata_terms` has no (Main, Grouping) pair to
+    anchor a GETPIVOTDATA on. A GETPIVOTDATA call to a pivot ITEM that is not there this period raises #REF! on real
+    Excel recalculation, but the client's own reference workbook's equivalent cell (e.g. PL INR AT76, Tax) is a plain
+    SUMIF over this pivot's own Grouping/Total columns instead -- safe with no match (SUMIF returns 0, never an
+    error) and still a genuinely live, traceable formula, never a pasted number (client feedback 2026-11-24 item 6).
+    Full-column ranges: O/P (PT_Mapping3's own two columns, anchor-derived, never shared with another pivot) are
+    used instead of a row-bounded range so the formula stays correct however many Grouping rows this period's pivot
+    happens to hold."""
+    spec = next(sp for sp in _pivot_specs() if sp[0] == "PT_Mapping3")
+    row1, col0 = spec[5]
+    g_col, t_col = _col_letter(col0 + 1), _col_letter(col0 + 2)
+
+    def rng(c):
+        return f"'{MAPPING_SHEET}'!${c}${row1 + 1}:${c}$1048576"
+
+    return f"SUMIF({rng(g_col)},{_gpd_q(grouping_label)},{rng(t_col)})"
+
+
 def compute_pivots(payload: dict, cache_id_start: int = 1) -> list[dict]:
     """Pure computation of all 6 pivots' caches + anchors at the customer's own positions (see _pivot_specs). Returns
     [{"cache","name","row","page","data","anchor": (row0, col0),"height","visible","page_sel"}] -- row0 is the 0-indexed

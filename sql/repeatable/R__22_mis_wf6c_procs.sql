@@ -426,6 +426,15 @@ BEGIN
     DECLARE @pexp nvarchar(max) = (
         SELECT reporting_period, profit_centre, op_main, op_mapping, amount_lakh FROM @pexp_tbl FOR JSON PATH, INCLUDE_NULL_VALUES);
 
+    -- Manual-entry monthly history (2026-11-24, client feedback item 1 / PL USD items 12+15): each earlier month's OWN accepted set's
+    -- values for the fiscal year so far (R__24's mis.usp_wf6_get_manual_input_history) -- lets the workbook builder split the
+    -- "manual_only" PL INR lines (e.g. intercompany_sales_usd_lakh, meiji_sales_lakh) by month for every run, not just April.
+    DECLARE @me_hist_tbl TABLE (reporting_period nvarchar(40), input_key nvarchar(120), amount decimal(19,6));
+    INSERT INTO @me_hist_tbl
+        EXEC mis.usp_wf6_get_manual_input_history @fy_start_period = @fy_start_period, @through_period = @current_period;
+    DECLARE @manual_entries_history nvarchar(max) = (
+        SELECT reporting_period, input_key, amount FROM @me_hist_tbl FOR JSON PATH, INCLUDE_NULL_VALUES);
+
     -- Manual Entries (2026-11-20): the LATEST accepted input set of the run's period (V0025/R__24). The builder shows these values on the
     -- Manual Entries tab and links Mapping!B29 to them; the WF-4 calculation read the same rows (calc.wf4_result.manual_input_set_id).
     -- the column list MUST match mis.usp_manual_input_values exactly: INSERT ... EXEC fails outright on a mismatch (found live 2026-11-20
@@ -503,6 +512,7 @@ BEGIN
         wf4_budget_cells           = ISNULL(@budget_cells, N'[]'),
         wf4_budget_format          = ISNULL(@budget_format, N'{}'),
         wf4_plant_exp_history      = ISNULL(@pexp, N'[]'),
-        wf4_manual_entries         = ISNULL(@manual_entries, N'[]');
+        wf4_manual_entries         = ISNULL(@manual_entries, N'[]'),
+        wf4_manual_entries_history = ISNULL(@manual_entries_history, N'[]');
 END
 GO

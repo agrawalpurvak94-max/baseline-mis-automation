@@ -30,8 +30,13 @@ PLANTS = [("Unit-1", ["1410"], 2), ("Unit-3", ["1130"], 4), ("Unit-7", ["1170"],
 LINES = [("mfg_manpower", "Man power Cost", 29), ("mfg_energy", "Energy Cost", 30), ("mfg_facility", "Facility Maintenance", 31),
          ("mfg_lab", "Laboratory expenses", 32), ("mfg_consumables", "General Consumables", 33), ("mfg_admin", "Admin Overheads", 34)]
 DEP_KEY, DEP_LABEL, DEP_PW_ROW = "depreciation", "Depreciation", 39
+UNIT7_CI = 2                                 # PLANTS index of Unit-7 (column E, c0 = 2 + UNIT7_CI = 4)
+# Client feedback 2026-11-24: two typed Plant wise Exp adjustments (Manual Entries section C5, mis_wf6a_manual_entries.PLANT_EXP_LINES),
+# ADDED to the CURRENT MONTH's own live formula for the given (line key, plant index) -- never replacing it. (line_key, ci) -> manual key.
+MANUAL_ADJ_MAP = {(LINES[2][0], UNIT7_CI): "facility_maint_unit7",     # "mfg_facility" / Unit-7 -- client's own E9, e.g. +8
+                   (DEP_KEY, UNIT7_CI): "depreciation_unit7"}          # Depreciation / Unit-7 -- client's own AY14/AY34 reclass
 BLOCK, FIRST_LABEL_ROW = 13, 5
-REF_YTD_FIRST_ROW = 207                      # label row of the reference's YTD block
+REF_YTD_FIRST_ROW = 171                      # label row of the reference's YTD block (April 26 V2; was 207 in the superseded Trial-2 layout)
 MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 MONFULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
@@ -85,7 +90,7 @@ def _hist_facts(rows: list) -> dict:
     return {p: list(d.values()) for p, d in out.items()}
 
 
-def write(ws, fmt, cfg: dict, current_period: str, pw: dict, history_rows: list | None):
+def write(ws, fmt, cfg: dict, current_period: str, pw: dict, history_rows: list | None, manual_refs: dict | None = None):
     periods = plbs.fiscal_year_months(current_period)
     kc = periods.index(current_period)
     specs = {k: (terms, sign) for k, terms, sign in wf5._iter_detail_line_specs(cfg)}
@@ -111,6 +116,9 @@ def write(ws, fmt, cfg: dict, current_period: str, pw: dict, history_rows: list 
         h = r0 + 1
         ws.write_string(r0 - 1, 5, "(in INR Lakhs)")
         ws.merge_range(h - 1, 0, h + 8, 0, label)
+        # xlsxwriter styles a merged range with its top-left format, so the reference's bottom edge on the last row of the
+        # month label (A15 / A181 in the client's workbook) would be lost; the last cell is re-written with its own style.
+        ws.write_blank(h + 8, 0, None)
         ws.write_string(h - 1, 1, "Description")
         for ci, (pl_label, _, _) in enumerate(PLANTS):
             ws.write_string(h - 1, 2 + ci, pl_label)
@@ -175,14 +183,25 @@ def write(ws, fmt, cfg: dict, current_period: str, pw: dict, history_rows: list 
                     yrow = yh + 1 + i if i < 6 else yh + 8
                     earlier = [f"{c}{month_rows[(j, key, ci)][0]}" for j in range(kc)]
                     yv = VY.get((yrow, c0))
+                    # Client feedback 2026-11-24: the client's own hand-typed Plant wise Exp adjustment (Manual Entries C5),
+                    # ADDED on top of this cell's own live formula -- never replacing it -- for the current month only.
+                    adj_ref = (manual_refs or {}).get(("plant_exp", MANUAL_ADJ_MAP[(key, ci)])) if (key, ci) in MANUAL_ADJ_MAP else None
+                    adj_addr, adj_val = (adj_ref[0], adj_ref[1]) if adj_ref else (None, None)
+                    adj_term = f"+N({adj_addr})" if adj_addr else ""
+                    adj_amt = float(adj_val) if adj_val not in (None, "") else 0.0
                     if not earlier:
-                        ws.write_formula(r - 1, c0, f"=+{c}{yrow}", fmt["money"], yv if yv is not None else "N/A")
-                        V[(r, c0)] = yv
+                        if adj_addr:
+                            v = round(yv + adj_amt, 6) if plant._num(yv) else "N/A"
+                            ws.write_formula(r - 1, c0, f'=IF(ISNUMBER({c}{yrow}),{c}{yrow}{adj_term},"N/A")', fmt["money"], v)
+                        else:
+                            ws.write_formula(r - 1, c0, f"=+{c}{yrow}", fmt["money"], yv if yv is not None else "N/A")
+                            v = yv
+                        V[(r, c0)] = v
                     else:
                         prior = [MV[(j, key, ci)] for j in range(kc)]
                         ok = plant._num(yv) and all(plant._num(x) for x in prior)
-                        v = round(yv - sum(prior), 6) + 0.0 if ok else "N/A"
-                        ws.write_formula(r - 1, c0, f'=IF(COUNT({",".join(earlier)})={kc},+{c}{yrow}-SUM({",".join(earlier)}),"N/A")',
+                        v = round(yv - sum(prior) + adj_amt, 6) + 0.0 if ok else "N/A"
+                        ws.write_formula(r - 1, c0, f'=IF(COUNT({",".join(earlier)})={kc},+{c}{yrow}-SUM({",".join(earlier)}){adj_term},"N/A")',
                                          fmt["money"], v)
                         V[(r, c0)] = v
         totals(h, V)
