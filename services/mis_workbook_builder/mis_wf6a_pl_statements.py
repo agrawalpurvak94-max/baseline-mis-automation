@@ -359,7 +359,16 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
             # month's column, by the same identity the kc==0 case already relied on. Confirmed against the real client
             # May workbook: its own D8 (April's figure, read back unchanged) and F8 (May's own balancing figure, YTD
             # minus April) both carry real numbers, not blanks. Generalizes the April-only fix to every run month.
+            # Bug found 2026-11-25 (On-Prem MIS CLAUDE.md PL INR J8 report): `manual_hist[period][hk]`
+            # is the Cumulative-YTD figure Finance typed for THAT period (same convention as the
+            # pivot-driven cumulative-source block above), not that month's own movement. Writing it
+            # unchanged into every earlier month's Actual cell (as the comment above once claimed was
+            # correct) made April right by identity but left May/June/etc. holding running totals --
+            # D+F+H then massively over-summed, and the July balancing formula (AT - SUM(D,F,H))
+            # went strongly negative. Fix: difference consecutive months' cumulative figures, exactly
+            # like the pivot-driven branch already does via sup(k)-sup(k-1).
             hk = ld["hardcode_key"]
+            prev_cum = None
             for k in elapsed:
                 if k == kc:
                     continue
@@ -368,10 +377,16 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
                 if v is None:
                     V[(r, m_act(k))] = "N/A"
                     ws.write_string(r - 1, m_act(k), "N/A")
-                else:
+                elif k == 0 or prev_cum is None:
                     fv = round(float(v), 4)
                     V[(r, m_act(k))] = fv
                     ws.write_number(r - 1, m_act(k), fv)
+                else:
+                    fv = round(float(v) - prev_cum, 4)
+                    V[(r, m_act(k))] = fv
+                    ws.write_number(r - 1, m_act(k), fv)
+                if v is not None:
+                    prev_cum = float(v)
             if kc == 0:
                 # April has no earlier month, so the YTD figure IS the April actual -- not a split, an identity.
                 put(r, m_act(0), f"={L(AT_COL)}{r}", V[(r, AT_COL)])

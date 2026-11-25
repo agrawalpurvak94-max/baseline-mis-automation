@@ -157,27 +157,30 @@ def write_plant_wise(wb, fmt, cfg: dict, unit_order: list, facts: list, period: 
                     continue
                 f = wf5._unit_sum_formula_for_column(terms, {"profit_centres": [pc for pc in pcs if pc in unit_order]}, unit_order, sp)
                 v = _fold(facts, terms, pcs, sign)
-                if key == "other_income" and lab == "CO" and cogs_refs:
-                    # Client feedback item 2 (M22): the client's own CO "Other Income" (PWA-4/PWA-11, OBR-4/OBR-13)
-                    # (a) does NOT include the cross-section "Non Operational Income" fold term at all for CO -- only
-                    #     for CO; rebuild the formula/value from the Sales-only term, dropping the cross-section, and
-                    # (b) nets out the two WF-4 POC reclass hardcodes already captured on Manual Entries (adj_ay13 =
-                    #     EPCG, adj_ay22 = asset-sale profit) plus a disclosed flat -10 lakh nudge (PWA-4) that has no
-                    #     identifiable source beyond the client's own formula bar -- reproduced as a literal because it
-                    #     is already a disclosed, confirmed constant (not invented here), never a new one.
-                    co_terms = terms[:1]
-                    f = wf5._unit_sum_formula_for_column(co_terms, {"profit_centres": [pc for pc in pcs if pc in unit_order]}, unit_order, sp)
-                    v = _fold(facts, co_terms, pcs, sign)
-                    extra_addrs = []
-                    for hk in ("adj_ay13_lakh", "adj_ay22_lakh"):
-                        ref = cogs_refs.get(("hc", hk))
-                        if ref:
-                            extra_addrs.append(ref[0])
-                            v -= (ref[1] or 0.0)
-                    v -= 10.0
-                    if extra_addrs:
-                        f += f"-SUM({','.join(extra_addrs)})"
-                    f += "-10"
+                if key == "other_income":
+                    # Client feedback item 2 (M22) established that the client's own CO "Other Income"
+                    # (PWA-4/PWA-11, OBR-4/OBR-13) does NOT include the cross-section "Non Operational
+                    # Income" fold term -- that fix was applied CO-only. Real July client-workbook
+                    # comparison (2026-11-25) shows the same cross-section term also inflates every OTHER
+                    # plant column (Unit-1/3/7/8, R&D) vs the client's real figures by exactly that fold's
+                    # value, while columns with no Non-Operational-Income activity were already unaffected.
+                    # Drop the cross-section term for every column; CO additionally nets out the two WF-4
+                    # POC reclass hardcodes (adj_ay13 = EPCG, adj_ay22 = asset-sale profit) plus the
+                    # disclosed flat -10 lakh nudge (PWA-4), same as before.
+                    oi_terms = terms[:1]
+                    f = wf5._unit_sum_formula_for_column(oi_terms, {"profit_centres": [pc for pc in pcs if pc in unit_order]}, unit_order, sp)
+                    v = _fold(facts, oi_terms, pcs, sign)
+                    if lab == "CO" and cogs_refs:
+                        extra_addrs = []
+                        for hk in ("adj_ay13_lakh", "adj_ay22_lakh"):
+                            ref = cogs_refs.get(("hc", hk))
+                            if ref:
+                                extra_addrs.append(ref[0])
+                                v -= (ref[1] or 0.0)
+                        v -= 10.0
+                        if extra_addrs:
+                            f += f"-SUM({','.join(extra_addrs)})"
+                        f += "-10"
                 if key == "exports" and cogs_refs:
                     # Sales Register export re-allocation (Manual Entries C3): plants gain what they are entered, CO gives up the total
                     if lab == "CO":
