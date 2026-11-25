@@ -45,7 +45,14 @@ import raw_tb_assembly as asm
 
 DEFAULT_SCAN_ROWS = 20           # how far down a header row is searched for (configurable by the caller)
 MAX_COLS = 80                    # how far right a header is searched for
-MAX_ROWS = 60000                 # FBL3N exports run to ~36k rows
+MAX_ROWS = 1_000_000              # headroom for cumulative-YTD FBL3N/KE5Z growth through a fiscal year (observed:
+                                   # Apr 35.8k, May 70.3k, Jun 106.6k, Jul 146.4k, Aug 183.1k, Sep 220.5k, Oct 256.0k
+                                   # data rows - each month's export is a superset of the one before it, per the
+                                   # client's own SAP download convention; a file that still exceeds this is refused
+                                   # (see read_matrix below), never silently truncated. The PREVIOUS value, 60000,
+                                   # was sized for April alone ("FBL3N exports run to ~36k rows") and silently cut
+                                   # off the tail of every later month's cumulative export once it grew past that -
+                                   # the root cause of the May/June Full SAP reconciliation failures (2026-11-24/25).
 CANON_HEADER_ROW = wf1.HEADER_ROW            # 5
 CANON_FIRST_DATA_ROW = wf1.FIRST_DATA_ROW    # 6
 GL_COL = wf1.GL_COL                          # 4 (D)
@@ -123,16 +130,28 @@ def gl_value(v) -> int | None:
 
 
 def read_matrix(b: bytes, sheet: str | None = None, max_rows: int = MAX_ROWS) -> tuple[list[list], str, list[str]]:
+    """Reads every row of the sheet into memory, up to `max_rows`. If the sheet genuinely has MORE data rows than
+    that, raises LayoutError instead of silently returning a truncated matrix - callers (analyse_sap, sap_copy)
+    must never receive a partial file without being told. This is driven purely by actually walking the rows (not
+    by the worksheet's own <dimension> tag, which can be inflated well past where real data stops - see the
+    blank_run break below), so an inflated dimension on an otherwise-small file is never mistaken for truncation."""
     wb = openpyxl.load_workbook(io.BytesIO(b), read_only=True, data_only=True)
     try:
         names = list(wb.sheetnames)
         ws = wb[sheet] if sheet else wb.worksheets[0]
-        m, blank_run = [], 0
-        for row in ws.iter_rows(min_row=1, max_row=max_rows, max_col=MAX_COLS, values_only=True):
+        m, blank_run, truncated = [], 0, False
+        for row in ws.iter_rows(min_row=1, max_row=max_rows + 1, max_col=MAX_COLS, values_only=True):
+            if len(m) == max_rows:
+                truncated = True
+                break
             m.append(list(row))
             blank_run = blank_run + 1 if all(_blank(v) for v in row) else 0
             if blank_run >= 2000:            # same idea as WF-1: an inflated <dimension> is not data
                 break
+        if truncated:
+            raise LayoutError([f"{ws.title}: this worksheet has more than {max_rows} rows of data; WF-0 refuses to "
+                               f"parse it rather than silently drop rows past that point. Contact the MIS "
+                               f"administrator to raise the supported row limit (tools/input_layout.py MAX_ROWS)."])
         while m and all(_blank(v) for v in m[-1]):
             m.pop()
         return m, ws.title, names
@@ -349,9 +368,14 @@ def canonical_raw_tb(b: bytes, rep: dict, matrix=None) -> tuple[bytes, dict]:
 # ---------------------------------------------------------------------------------------------
 # SAP exports (Full SAP mode): FBL3N, KE5Z, SAP trial balance -- WF-0's own alias contract
 # ---------------------------------------------------------------------------------------------
-def analyse_sap(b: bytes, source: str, aliases: dict, scan_rows: int = DEFAULT_SCAN_ROWS, what: str | None = None) -> dict:
+def analyse_sap(b: bytes, source: str, aliases: dict, scan_rows: int = DEFAULT_SCAN_ROWS, what: str | None = None,
+                return_matrix: bool = False):
     """aliases = {field_code: {"required": bool, "aliases": {normalised alias, ...}}} for `source` (from
-    ref.sap_header_alias). -> report incl. whether WF-0 needs a copy with the header moved up."""
+    ref.sap_header_alias). -> report incl. whether WF-0 needs a copy with the header moved up.
+    `return_matrix=True` also returns the matrix this function already read, so a caller that goes on to call
+    sap_copy() can pass it straight in instead of re-reading the same (possibly 150k+ row) file from scratch -- the
+    read is the expensive part (a single read_matrix() pass on a real ~180k-row export measured ~190s), so avoiding a
+    second, fully redundant pass over the identical original bytes is a real, not cosmetic, saving."""
     what = what or source
     m, title, names = read_matrix(b)
     problems = []
@@ -390,16 +414,20 @@ def analyse_sap(b: bytes, source: str, aliases: dict, scan_rows: int = DEFAULT_S
         raise LayoutError(bad[:25] + ([f"... and {len(bad) - 25} more."] if len(bad) > 25 else []))
     needs_copy = h > WF0_MAX_HEADER_ROW[source]
     keep_above = 0 if source in ("FBL3N", "KE5Z") else min(4, h - 1)
-    return {"sheet": title, "header_row": h, "columns": {f: col_letter(c) for f, c in fields.items()},
-            "normalization_needed": needs_copy, "drop_leading_rows": (h - 1 - keep_above) if needs_copy else 0,
-            "actions": ([f"header found on row {h}; WF-0 accepts it only up to row {WF0_MAX_HEADER_ROW[source]}, so "
-                         f"{h - 1 - keep_above} title/blank row(s) above it are left out of the copy WF-0 receives"]
-                        if needs_copy else [])}
+    result = {"sheet": title, "header_row": h, "columns": {f: col_letter(c) for f, c in fields.items()},
+              "normalization_needed": needs_copy, "drop_leading_rows": (h - 1 - keep_above) if needs_copy else 0,
+              "source_rows": len(m),   # every row actually read from the worksheet (header + data + any title rows)
+              "actions": ([f"header found on row {h}; WF-0 accepts it only up to row {WF0_MAX_HEADER_ROW[source]}, so "
+                           f"{h - 1 - keep_above} title/blank row(s) above it are left out of the copy WF-0 receives"]
+                          if needs_copy else [])}
+    return (result, m) if return_matrix else result
 
 
-def sap_copy(b: bytes, rep: dict) -> tuple[bytes, dict]:
-    """WF-0's copy with only leading title/blank rows removed; every other row and column kept verbatim."""
-    m, title, _ = read_matrix(b)
+def sap_copy(b: bytes, rep: dict, matrix: list[list] | None = None) -> tuple[bytes, dict]:
+    """WF-0's copy with only leading title/blank rows removed; every other row and column kept verbatim.
+    `matrix`, when given, must be the exact matrix analyse_sap() already read from these same bytes (via
+    return_matrix=True) -- passing it skips a second full read_matrix() pass over the original file."""
+    m, title = (matrix, rep["sheet"]) if matrix is not None else read_matrix(b)[:2]
     n = rep["drop_leading_rows"]
     cells = {(r - n, c): v for r, row in enumerate(m, 1) if r > n for c, v in enumerate(row, 1) if v is not None}
     try:
@@ -409,4 +437,5 @@ def sap_copy(b: bytes, rep: dict) -> tuple[bytes, dict]:
     back, _, _ = read_matrix(out)
     if any(_cell(back, r, c) != v for (r, c), v in cells.items()):
         raise LayoutError(["internal self-check failed on the WF-0 copy; it was NOT used"])
-    return out, {"normalized_sha256": hashlib.sha256(out).hexdigest(), "normalized_bytes": len(out), "cells_copied": len(cells)}
+    return out, {"normalized_sha256": hashlib.sha256(out).hexdigest(), "normalized_bytes": len(out), "cells_copied": len(cells),
+                 "source_rows": len(m), "copied_rows": len(m) - n}

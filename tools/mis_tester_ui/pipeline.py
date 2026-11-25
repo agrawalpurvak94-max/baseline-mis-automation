@@ -832,21 +832,25 @@ def validate_fullsap(job: dict, fbl3n, ke5z, sap_tb, budget) -> dict:
         canonical = _canonical(kind_name, job["period"])
         source = {"fbl3n": "FBL3N", "ke5z": "KE5Z", "raw-tb": "RAW_TB"}[role]
         try:
-            rep = input_layout.analyse_sap(b, source, aliases[source], scan_rows=CFG["header_scan_rows"], what=label)
+            rep, matrix = input_layout.analyse_sap(b, source, aliases[source], scan_rows=CFG["header_scan_rows"],
+                                                   what=label, return_matrix=True)
         except input_layout.LayoutError as e:
             errors.extend(e.problems)
             job.setdefault("layout", {})[label] = {"blocking": e.problems}
             continue
         job.setdefault("layout", {})[label] = rec = dict(rep)
         if rep["normalization_needed"]:
-            b, meta = input_layout.sap_copy(b, rep)
+            b, meta = input_layout.sap_copy(b, rep, matrix=matrix)
             wf0_path = os.path.join(job_dir(job["job_id"]), "inputs", f"{role}.wf0.xlsx")
             with open(wf0_path, "xb") as f:
                 f.write(b)
             rec.update(meta, result="WF-0 receives a copy with the leading title rows left out (all data unchanged)")
             v["info"].append(f"{label}: " + "; ".join(rep["actions"]) + ".")
+            v["info"].append(f"{label}: source worksheet had {meta['source_rows']} row(s); {meta['copied_rows']} "
+                             f"row(s) carried into the copy WF-0 receives (every row below the dropped title rows).")
         else:
             rec["result"] = "layout accepted by WF-0 as is; the uploaded file is used unchanged"
+            v["info"].append(f"{label}: source worksheet had {rep['source_rows']} row(s); all of them are used, unchanged.")
         if role == "raw-tb":
             try:
                 tb_rep = input_layout.analyse_raw_tb(b, rep["sheet"], plants=False, scan_rows=CFG["header_scan_rows"],
