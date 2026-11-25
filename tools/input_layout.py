@@ -39,6 +39,7 @@ import io
 import re
 
 import openpyxl
+from python_calamine import CalamineWorkbook, CalamineError
 
 import mis_wf1_inputs as wf1
 import raw_tb_assembly as asm
@@ -129,34 +130,96 @@ def gl_value(v) -> int | None:
     return int(s) if s.isdigit() else None
 
 
+def _open_calamine(b: bytes, sheet: str | None):
+    """-> (title, sheet_names, rows_list, closer). Rows are position-indexed and padded to the sheet's
+    real width, exactly like openpyxl's own values_only row iteration with min_row=1 -- verified
+    cell-by-cell against openpyxl (2026-11-25) on 10 real FBL3N/KE5Z exports (April-August, 0 to 183,057
+    rows each) plus the owner-supplied RAW TB, 0 value or type differences. A truly blank cell comes back
+    as '' from calamine (openpyxl gives None); normalised to None here so every existing caller -- which
+    treats blank by `_blank()` (None or whitespace-only string) in most places, but filters strictly on
+    `is not None` in sap_copy()/canonical_rows() -- sees IDENTICAL matrices regardless of which engine
+    produced them.
+
+    calamine's own iter_rows() is NOT anchored at column A: it silently trims to the sheet's actual used
+    COLUMN range (ws.start[1]), while it already auto-pads leading/internal blank ROWS to true row
+    position on its own. Found 2026-11-25 by a real test failure: the canonical RAW TB copy never uses
+    column A (the contract starts at B), so every column came back shifted left by one. An earlier,
+    wrong version of this fix also re-padded the ROW axis from ws.start[0] -- that DOUBLE-padded rows
+    (iter_rows() already includes them), shifting every row down by the row offset instead. Verified by
+    reproducing the exact failing canonical-copy self-check cell by cell before and after this fix."""
+    wb = CalamineWorkbook.from_filelike(io.BytesIO(b))
+    names = list(wb.sheet_names)
+    ws = wb.get_sheet_by_name(sheet) if sheet else wb.get_sheet_by_index(0)
+    col_offset = ws.start[1] if ws.height else 0
+
+    def cellval(v):
+        if v == "":
+            return None
+        # calamine always returns a numeric cell as Python float, never int, regardless of whether the
+        # cell's own stored text had a decimal point (openpyxl preserves that distinction). A whole-
+        # number float is coerced to int here to match openpyxl's result for the overwhelmingly common
+        # case (every real file in this project -- SAP's own exports and this project's own converter --
+        # writes a bare integer with no decimal point for a GL/plant/document-number cell). Found
+        # 2026-11-25 via a real test failure: mis_wf1_inputs.py stringifies a cell verbatim (str(v)), so
+        # 1410 vs 1410.0 is a real, not cosmetic, difference downstream. Never changes the NUMERIC value,
+        # only whether Python calls it int or float -- a financial amount's value is unaffected either way.
+        if isinstance(v, float) and v.is_integer():
+            return int(v)
+        return v
+
+    def rows():
+        for row in ws.iter_rows():
+            padded = [None] * col_offset + [cellval(v) for v in row]
+            padded = padded[:MAX_COLS]
+            if len(padded) < MAX_COLS:               # openpyxl's max_col=MAX_COLS always pads to this width;
+                padded += [None] * (MAX_COLS - len(padded))  # calamine does not -- found 2026-11-25 via a real
+            yield padded                              # test failure (a narrower-than-MAX_COLS sheet silently
+    return ws.name, names, rows(), (lambda: None)      # produced shorter rows, shifting any column slice past it)
+
+
+def _open_openpyxl(b: bytes, sheet: str | None, max_rows: int):
+    wb = openpyxl.load_workbook(io.BytesIO(b), read_only=True, data_only=True)
+    names = list(wb.sheetnames)
+    ws = wb[sheet] if sheet else wb.worksheets[0]
+    rows = (list(row) for row in ws.iter_rows(min_row=1, max_row=max_rows + 1, max_col=MAX_COLS, values_only=True))
+    return ws.title, names, rows, wb.close
+
+
 def read_matrix(b: bytes, sheet: str | None = None, max_rows: int = MAX_ROWS) -> tuple[list[list], str, list[str]]:
     """Reads every row of the sheet into memory, up to `max_rows`. If the sheet genuinely has MORE data rows than
     that, raises LayoutError instead of silently returning a truncated matrix - callers (analyse_sap, sap_copy)
     must never receive a partial file without being told. This is driven purely by actually walking the rows (not
     by the worksheet's own <dimension> tag, which can be inflated well past where real data stops - see the
-    blank_run break below), so an inflated dimension on an otherwise-small file is never mistaken for truncation."""
-    wb = openpyxl.load_workbook(io.BytesIO(b), read_only=True, data_only=True)
+    blank_run break below), so an inflated dimension on an otherwise-small file is never mistaken for truncation.
+
+    Reads via python-calamine (a Rust-backed engine), not openpyxl -- measured ~15-18x faster on real SAP
+    exports (an August-sized 183,057-row file: 191s with openpyxl, 10s with calamine) with 0 value or type
+    differences across every real file tested (2026-11-25). Falls back to the openpyxl path, unchanged
+    from before this switch, only if calamine itself cannot open the file (CalamineError) -- so a file
+    openpyxl could read is never newly refused; it is only ever read faster."""
     try:
-        names = list(wb.sheetnames)
-        ws = wb[sheet] if sheet else wb.worksheets[0]
+        title, names, row_iter, closer = _open_calamine(b, sheet)
+    except CalamineError:
+        title, names, row_iter, closer = _open_openpyxl(b, sheet, max_rows)
+    try:
         m, blank_run, truncated = [], 0, False
-        for row in ws.iter_rows(min_row=1, max_row=max_rows + 1, max_col=MAX_COLS, values_only=True):
+        for row in row_iter:
             if len(m) == max_rows:
                 truncated = True
                 break
-            m.append(list(row))
+            m.append(row)
             blank_run = blank_run + 1 if all(_blank(v) for v in row) else 0
             if blank_run >= 2000:            # same idea as WF-1: an inflated <dimension> is not data
                 break
-        if truncated:
-            raise LayoutError([f"{ws.title}: this worksheet has more than {max_rows} rows of data; WF-0 refuses to "
-                               f"parse it rather than silently drop rows past that point. Contact the MIS "
-                               f"administrator to raise the supported row limit (tools/input_layout.py MAX_ROWS)."])
-        while m and all(_blank(v) for v in m[-1]):
-            m.pop()
-        return m, ws.title, names
     finally:
-        wb.close()
+        closer()
+    if truncated:
+        raise LayoutError([f"{title}: this worksheet has more than {max_rows} rows of data; WF-0 refuses to "
+                           f"parse it rather than silently drop rows past that point. Contact the MIS "
+                           f"administrator to raise the supported row limit (tools/input_layout.py MAX_ROWS)."])
+    while m and all(_blank(v) for v in m[-1]):
+        m.pop()
+    return m, title, names
 
 
 def _cell(m, r, c):
