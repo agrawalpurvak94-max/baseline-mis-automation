@@ -309,7 +309,7 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "=EXEC mis.usp_stage_input_file @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @logical_name = '{{ String($('Open Submission').item.json.logical_name ?? '').replace(/'/g, \"''\") }}', @intake_json = N'{{ String(JSON.stringify($json) ?? '').replace(/'/g, \"''\") }}'",
+        "query": "=EXEC mis.usp_stage_input_file_fast @run_id = N'{{ String($('Open Submission').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @logical_name = '{{ String($('Open Submission').item.json.logical_name ?? '').replace(/'/g, \"''\") }}', @intake_json = N'{{ String(JSON.stringify($json) ?? '').replace(/'/g, \"''\") }}'",
         "options": {}
       },
       "credentials": {
@@ -318,7 +318,7 @@
           "name": "Medreich MIS \u2014 Dev"
         }
       },
-      "notes": "SQL per file: the bytes read must be the submitted file (name + sha-256 recorded at open), register, stage every batch (idempotent; a different row is refused) and require staged rows = file rows. Raises on any violation.",
+      "notes": "SQL per file: the bytes read must be the submitted file (name + sha-256 recorded at open), register, stage every batch (idempotent; a different row is refused) and require staged rows = file rows. Raises on any violation. Uses R__30's usp_stage_input_file_fast (2026-11-26): same parameters, same THROW numbers/messages, same result columns as usp_stage_input_file -- a single-parse shred instead of a per-batch cursor, proven byte-identical on every real export this project has (tools/verify/r30_acceptance.py).",
       "onError": "continueErrorOutput"
     },
     {

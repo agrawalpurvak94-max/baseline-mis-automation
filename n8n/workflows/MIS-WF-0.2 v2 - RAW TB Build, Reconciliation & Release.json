@@ -334,7 +334,7 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "=EXEC mis.usp_stage_input_file @run_id = N'{{ String($('Run WF-0.1').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @logical_name = 'RAW_TB', @intake_json = N'{{ String(JSON.stringify($json) ?? '').replace(/'/g, \"''\") }}'",
+        "query": "=EXEC mis.usp_stage_input_file_fast @run_id = N'{{ String($('Run WF-0.1').first().json.run_id ?? '').replace(/'/g, \"''\") }}', @logical_name = 'RAW_TB', @intake_json = N'{{ String(JSON.stringify($json) ?? '').replace(/'/g, \"''\") }}'",
         "options": {}
       },
       "credentials": {
@@ -343,7 +343,7 @@
           "name": "Medreich MIS \u2014 Dev"
         }
       },
-      "notes": "SQL: the RAW TB read must be the submitted one (sha-256), register, stage, count check. Raises on any violation.",
+      "notes": "SQL: the RAW TB read must be the submitted one (sha-256), register, stage, count check. Raises on any violation. Uses R__30's usp_stage_input_file_fast (2026-11-26) -- see the WF-0.1 Stage SAP Input node for the full note.",
       "executeOnce": true,
       "onError": "continueErrorOutput"
     },

@@ -113,9 +113,10 @@ def build_wf01():
     it = w.http("Intake SAP Input", "POST", "{{ %s.builder_base_url }}%s/intake/{{ $('Open Submission').item.json.intake_kind }}?file_name={{ encodeURIComponent($('Open Submission').item.json.file_name) }}&batch_size=1000"
                 % (CF, PHASE), [1540, 0], WB, "Workbook Builder intake per file: exactly one worksheet, the key header of its kind (wrong kind = HTTP 422), the declared-period file name; returns sha-256, row count and the staging batches.",
                 never_error=False, full=False, binary_body=True)
-    st = w.sql("Stage SAP Input", "EXEC mis.usp_stage_input_file @run_id = N'%s', @logical_name = '%s', @intake_json = N'%s'"
+    st = w.sql("Stage SAP Input", "EXEC mis.usp_stage_input_file_fast @run_id = N'%s', @logical_name = '%s', @intake_json = N'%s'"
                % (sq(RUN), sq("$('Open Submission').item.json.logical_name"), sq("JSON.stringify($json)")), [1760, 0],
-               "SQL per file: the bytes read must be the submitted file (name + sha-256 recorded at open), register, stage every batch (idempotent; a different row is refused) and require staged rows = file rows. Raises on any violation.")
+               "SQL per file: the bytes read must be the submitted file (name + sha-256 recorded at open), register, stage every batch (idempotent; a different row is refused) and require staged rows = file rows. Raises on any violation. "
+               "Uses R__30's usp_stage_input_file_fast (2026-11-26): same parameters, same THROW numbers/messages, same result columns as usp_stage_input_file -- a single-parse shred instead of a per-batch cursor, proven byte-identical on every real export this project has (tools/verify/r30_acceptance.py).")
     w.link("When Executed by Another Workflow", C)
     w.link(MANUAL, C)
     w.chain(C, sp, md, op, acc)
@@ -163,8 +164,9 @@ def build_wf02():
                 "Downloads the RAW TB the run was opened with (read only).", file_response=True, never_error=False, full=False)
     it = w.http("Intake RAW TB", "POST", "{{ %s.builder_base_url }}%s/intake/raw-tb?file_name={{ encodeURIComponent($('Open WF-0.2').first().json.rawtb_file) }}&batch_size=1000" % (CF, PHASE),
                 [1320, 0], WB, "Workbook Builder intake of the RAW TB.", never_error=False, full=False, binary_body=True)
-    st = w.sql("Stage RAW TB", "EXEC mis.usp_stage_input_file @run_id = N'%s', @logical_name = 'RAW_TB', @intake_json = N'%s'" % (sq(RUN), sq("JSON.stringify($json)")), [1540, 0],
-               "SQL: the RAW TB read must be the submitted one (sha-256), register, stage, count check. Raises on any violation.", once=True)
+    st = w.sql("Stage RAW TB", "EXEC mis.usp_stage_input_file_fast @run_id = N'%s', @logical_name = 'RAW_TB', @intake_json = N'%s'" % (sq(RUN), sq("JSON.stringify($json)")), [1540, 0],
+               "SQL: the RAW TB read must be the submitted one (sha-256), register, stage, count check. Raises on any violation. "
+               "Uses R__30's usp_stage_input_file_fast (2026-11-26) -- see the WF-0.1 Stage SAP Input node for the full note.", once=True)
     w.link("When Executed by Another Workflow", C)
     w.link(MANUAL, C)
     w.chain(C, r1, op, rt)
