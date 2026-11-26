@@ -173,6 +173,166 @@
       "reason": "The client types this amount straight into the line's own formula (e.g. '...-37.55'); it is a cumulative year-to-date INR-lakh amount ADDED to the line (a negative number reduces it). 0 when there is none. Owner decision 2026-11-23: enter it on the Manual Entries tab.",
       "future_production_source": "Finance, on the Manual Entries tab",
       "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_direct_sales_inr_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Direct Sales INR",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_direct_sales_usd_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Direct Sales USD",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_ooi_rd_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Other Operational Income R & D",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_ooi_toll_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Other Operational Income Toll",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_ooi_export_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Other Operational Income export",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_ooi_rmpm_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Other Operational Income RM & PM",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_mfg_energy_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Energy Cost",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_mfg_facility_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Facility Maintenance",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_mfg_consumables_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - General Consumables",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_mfg_conversion_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Conversion Charges",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_sga_communication_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Communication",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_sga_utilities_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Utilities",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_sga_legal_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Legal & Professional",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_sga_admin_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Admin Overheads",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_sga_travelling_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Travelling Expenses",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_amortisation_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Amortisation",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_fin_interest_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - lnterest",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_fin_bank_charges_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Bank Charges",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_fin_fe_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - FE",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_tax_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Tax",
+      "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
     }
   },
   "budget_ytd_months": [
@@ -199,6 +359,12 @@
         ],
         "budget_rows": [
           3
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_direct_sales_inr_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -221,6 +387,10 @@
           {
             "line": "meiji_sales",
             "op": "subtract"
+          },
+          {
+            "hardcode": "adj_pl_direct_sales_usd_lakh",
+            "op": "add"
           }
         ],
         "budget_rows": [
@@ -278,7 +448,13 @@
           28
         ],
         "budget_status": "CONFIRMED",
-        "ambiguity_id": "PL12-JULY"
+        "ambiguity_id": "PL12-JULY",
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_ooi_rd_lakh",
+            "op": "add"
+          }
+        ]
       },
       {
         "key": "ooi_toll",
@@ -292,7 +468,13 @@
             "function": "TBL"
           }
         ],
-        "budget_rows": []
+        "budget_rows": [],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_ooi_toll_lakh",
+            "op": "add"
+          }
+        ]
       },
       {
         "key": "ooi_export",
@@ -308,6 +490,12 @@
         ],
         "budget_rows": [
           35
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_ooi_export_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -349,7 +537,13 @@
             "function": "TBL"
           }
         ],
-        "budget_rows": []
+        "budget_rows": [],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_ooi_rmpm_lakh",
+            "op": "add"
+          }
+        ]
       },
       {
         "key": "total_operational_income",
@@ -479,6 +673,12 @@
         ],
         "budget_rows": [
           52
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_mfg_energy_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -496,6 +696,12 @@
         ],
         "budget_rows": [
           53
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_mfg_facility_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -536,6 +742,12 @@
         ],
         "budget_rows": [
           56
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_mfg_consumables_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -597,6 +809,12 @@
         ],
         "budget_rows": [
           57
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_mfg_conversion_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -672,6 +890,12 @@
         ],
         "budget_rows": [
           63
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_sga_communication_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -700,7 +924,13 @@
         "budget_rows": [
           64
         ],
-        "note": "Client PL INR!AT44 = SGNA portion of Energy Cost + Facility Maintenance + Laboratory expenses (no 'Utilities' operational mapping exists)."
+        "note": "Client PL INR!AT44 = SGNA portion of Energy Cost + Facility Maintenance + Laboratory expenses (no 'Utilities' operational mapping exists).",
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_sga_utilities_lakh",
+            "op": "add"
+          }
+        ]
       },
       {
         "key": "sga_legal",
@@ -717,6 +947,12 @@
         ],
         "budget_rows": [
           65
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_sga_legal_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -734,6 +970,12 @@
         ],
         "budget_rows": [
           66
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_sga_admin_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -751,6 +993,12 @@
         ],
         "budget_rows": [
           67
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_sga_travelling_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -913,6 +1161,12 @@
         ],
         "budget_rows": [
           78
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_amortisation_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -942,6 +1196,12 @@
         ],
         "budget_rows": [
           85
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_fin_interest_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -958,6 +1218,12 @@
         ],
         "budget_rows": [
           86
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_fin_bank_charges_lakh",
+            "op": "add"
+          }
         ]
       },
       {
@@ -976,7 +1242,13 @@
           87
         ],
         "budget_status": "AMBIGUOUS_PENDING_CLIENT",
-        "ambiguity_id": "PL66-JUNE"
+        "ambiguity_id": "PL66-JUNE",
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_fin_fe_lakh",
+            "op": "add"
+          }
+        ]
       },
       {
         "key": "fin_subtotal",
@@ -1079,6 +1351,12 @@
         ],
         "budget_rows": [
           99
+        ],
+        "adjustments": [
+          {
+            "hardcode": "adj_pl_tax_lakh",
+            "op": "add"
+          }
         ]
       },
       {

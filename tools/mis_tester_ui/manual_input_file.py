@@ -36,7 +36,31 @@ RECLASS_KEYS = frozenset({"reclass_cogs_direct_lakh", "reclass_lab_lakh", "recla
 # Plant wise Exp typed adjustments (client feedback 2026-11-24): a fixed key list, same shape as RECLASS_KEYS, no plant/month part
 # in the key itself (both are Unit-7-specific; the plant is in the label, not the key, same convention as the reclass_* family).
 PLANT_EXP_KEYS = frozenset({"plant_exp:facility_maint_unit7", "plant_exp:depreciation_unit7"})
-OPTIONAL_PREFIXES = ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_", "qty:", "plant_exp:")
+# PL INR line adjustments (Manual Entries section E, 2026-11-26): one optional key per PL INR DETAIL line that had no manual input. Fixed list
+# = the `adj_pl_*` entries of wf4_report_config.json poc_hardcodes (= builder mis_wf6a_manual_entries.pl_adj_key; pinned by a test).
+PL_ADJ_KEYS = frozenset({
+    "adj_pl_direct_sales_inr_lakh",
+    "adj_pl_direct_sales_usd_lakh",
+    "adj_pl_ooi_rd_lakh",
+    "adj_pl_ooi_toll_lakh",
+    "adj_pl_ooi_export_lakh",
+    "adj_pl_ooi_rmpm_lakh",
+    "adj_pl_mfg_energy_lakh",
+    "adj_pl_mfg_facility_lakh",
+    "adj_pl_mfg_consumables_lakh",
+    "adj_pl_mfg_conversion_lakh",
+    "adj_pl_sga_communication_lakh",
+    "adj_pl_sga_utilities_lakh",
+    "adj_pl_sga_legal_lakh",
+    "adj_pl_sga_admin_lakh",
+    "adj_pl_sga_travelling_lakh",
+    "adj_pl_amortisation_lakh",
+    "adj_pl_fin_interest_lakh",
+    "adj_pl_fin_bank_charges_lakh",
+    "adj_pl_fin_fe_lakh",
+    "adj_pl_tax_lakh",
+})
+OPTIONAL_PREFIXES = ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_", "qty:", "plant_exp:", "adj_pl_")
 MAX_ABS_LAKH = 1.0e8          # sanity bound (INR 10 trillion); decimal(19,6) in SQL holds far more, but nothing real is near it
 HISTORY_TOLERANCE = 1e-6
 
@@ -59,6 +83,8 @@ def key_problem(k: str, plants=None, japan=None, qty=None) -> str | None:
         return "unknown input key"
     if k.startswith("reclass_"):                                  # typed reclass: a fixed key list, no plant / month part
         return None if k in RECLASS_KEYS else "unknown typed-reclass key"
+    if k.startswith("adj_pl_"):                                   # PL INR line adjustment: a fixed key list, same shape
+        return None if k in PL_ADJ_KEYS else "unknown PL INR adjustment key"
     if k.startswith("plant_exp:"):                                # Plant wise Exp typed adjustment: a fixed key list, same shape
         return None if k in PLANT_EXP_KEYS else "unknown Plant wise Exp adjustment key"
     kind, _, rest = k.partition(":")

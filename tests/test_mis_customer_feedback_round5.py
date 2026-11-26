@@ -75,7 +75,8 @@ class TestATFromMappingPivots:
         f, _ = built
         at7 = f["PL INR "]["AT7"].value
         assert at7.startswith("=-(GETPIVOTDATA(\"TBL\",'Mapping '!$H$2,\"Main grouping\",\"Sales\",\"Grouping\",\"Exports\"))")
-        assert at7.endswith("-$AT$8-$AT$9")                     # the customer's "-AT8-AT9" adjustments are kept
+        # the customer's "-AT8-AT9" adjustments are kept; Manual Entries section E (2026-11-26) may append its own "+<input cell>"
+        assert re.search(r"-\$AT\$8-\$AT\$9(\+'Manual Entries'!\$C\$\d+)?$", at7), at7
 
     def test_no_gl_wise_sumif_is_left_in_column_at(self, built):
         f, out = built

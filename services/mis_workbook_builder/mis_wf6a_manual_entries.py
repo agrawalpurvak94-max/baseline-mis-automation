@@ -21,6 +21,10 @@ Contents (nothing invented -- every row comes from an existing, documented sourc
      typed here and ADDED to the live formula on `Plant wise Exp` (mis_wf6a_plant_exp.py), never replacing it -- the
      same "ADD, don't replace" convention as the A2 typed reclasses on PL INR.
 
+  E  (added 2026-11-26, owner request): PL INR adjustments (optional) -- one yellow cell per PL INR DETAIL line that had no manual input,
+     key `adj_pl_<line_key>_lakh` (PL_ADJ_PREFIX), cumulative YTD INR lakh, signed, ADDED to that line's engine value (SQL: ref.wf4_pl_inr_adjustment
+     via R__14; workbook: the line's PL INR AT formula gets `+ cell`). Blank = 0. Subtotals, KPI and zero lines get none. It is the LAST section.
+
 `plan()` is pure (it fixes every cell address so other writers can reference them before this sheet is created);
 `write()` renders it. Display only -- no business calculation lives here.
 
@@ -66,6 +70,14 @@ PLANT_EXP_LINES = (("facility_maint_unit7", "Facility Maintenance - Unit-7 adjus
                      "Cumulative YTD, INR lakh, ADDED to 'Plant wise Exp' Depreciation / Unit-7. Client's own hand-typed reclass (reference: client cells AY14/AY34)."))
 
 
+PL_ADJ_PREFIX = "adj_pl_"
+PL_ADJ_GROUP = "E. PL INR adjustments (optional) - year to date"
+
+
+def pl_adj_key(line_key: str) -> str:
+    return f"{PL_ADJ_PREFIX}{line_key}_lakh"
+
+
 def _period_label(p: str) -> str:
     y, m = p.split("-")
     return f"{MONTH_NAME[int(m)]} {y}"
@@ -97,7 +109,8 @@ def catalogue(current_period: str, plants: list | None = None, periods: list | N
     for key, p in poc.items():
         out.append({"skey": key, "speriod": current_period, "label": p.get("label") or key, "unit": "INR lakh", "kind": "YTD",
                     "default": float(p.get("value") or 0.0),
-                    "group": "A2. Typed reclasses - year to date (optional)" if key in RECLASS_LABELS else "A. Amounts entered by Finance - year to date",
+                    "group": (PL_ADJ_GROUP if key.startswith(PL_ADJ_PREFIX) else
+                  "A2. Typed reclasses - year to date (optional)" if key in RECLASS_LABELS else "A. Amounts entered by Finance - year to date"),
                     "purpose": f"{p.get('reason') or ''} Source: {p.get('source') or ''}".strip()})
     if plants:
         for key, nm in (("cogs_rmpm", "RM PM"), ("cogs_other", "Other COGS")):
@@ -319,6 +332,26 @@ def plan(wf4p: dict, plants: list | None = None) -> dict:
                        "no other sales-register-fed line; Finance to say if there are more.")]:
         rows.append({"r": r, "kind": "pending", "item": item, "purpose": why})
         r += 1
+    adj_defs = sorted((ld for ld in defs if pl_adj_key(ld["line_key"]) in poc and ld["line_key"] in st.ROW_MAP),
+                      key=lambda ld: st.ROW_MAP[ld["line_key"]])
+    if adj_defs:
+        r += 1
+        rows.append({"r": r, "kind": "section", "text": f"E. PL INR adjustments (INR lakh, year to date to {_period_label(cur) if cur else ''}) - optional; one cell per PL INR detail line "
+                                                        "that has no other input. The amount is ADDED to the engine value (negative reduces it); blank = 0. Subtotals recalculate."})
+        r += 1
+        labels = [ld["label"].strip() for ld in defs]
+        for ld in adj_defs:
+            key, lk = pl_adj_key(ld["line_key"]), ld["line_key"]
+            addr = f"'{SHEET}'!$C${r}"
+            val, stat = _resolve(saved, cur, key)
+            refs[f"hardcode:{key}"] = (addr, float(val or 0.0))
+            nm = ld["label"].strip()
+            item = nm if labels.count(nm) == 1 else f"{nm} (PL INR row {st.ROW_MAP[lk]})"
+            rows.append({"r": r, "kind": "input", "item": item, "period": f"YTD to {_period_label(cur) if cur else ''}",
+                         "amount": val, "status": stat, "skey": key, "speriod": cur, "unit": "INR lakh", "mand": "No", "key": key,
+                         "purpose": f"Cumulative YTD, INR lakh, ADDED to PL INR '{nm}' (row {st.ROW_MAP[lk]}). Negative reduces it. Blank = 0.",
+                         "feeds": _feeds(key, defs)})
+            r += 1
     return {"rows": rows, "refs": refs, "period": cur}
 
 

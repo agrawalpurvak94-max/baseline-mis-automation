@@ -126,7 +126,7 @@ class TestTheTwoRequiredListsAgree:
     def test_optional_prefixes_match_the_sql_loader(self):
         # 2026-11-24: the SQL side moved this allow-list off a hardcoded LIKE chain onto ref.manual_entry_key_prefix
         # (V0033/R__24), seeded with exactly these same prefixes (plus qty: / plant_exp: for the new key families).
-        assert mif.OPTIONAL_PREFIXES == ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_", "qty:", "plant_exp:")
+        assert mif.OPTIONAL_PREFIXES == ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_", "qty:", "plant_exp:", "adj_pl_")
 
     def test_typed_reclass_keys_match_the_builder_and_are_optional(self):
         import mis_wf6a_manual_entries as me
