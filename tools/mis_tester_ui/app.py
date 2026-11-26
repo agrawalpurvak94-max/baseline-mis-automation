@@ -26,6 +26,7 @@ from datetime import datetime
 
 from flask import Flask, abort, redirect, render_template, request, send_file, url_for
 
+import gl_override_store
 import manual_store
 import pipeline
 import run_lifecycle
@@ -109,14 +110,38 @@ def _done_notice(job_id):
     return {"short": job_id[:8], "period": j["period"], "label": sup.get("action_label"), "history_active": active}
 
 
-def _home(tab="direct", errors=None, status=200, form=None, replaces=None, done=None):
-    jobs = pipeline.list_jobs()
+RUNS_PER_PAGE = 12
+
+
+def _page_window(page: int, total_pages: int) -> list[int | None]:
+    """Google-style page list: first, last, a few around the current page, None marking a gap. E.g. [1, None, 4, 5, 6, None, 12]."""
+    if total_pages <= 7:
+        return list(range(1, total_pages + 1))
+    pages = {1, total_pages, page, page - 1, page + 1, page - 2, page + 2}
+    pages = sorted(p for p in pages if 1 <= p <= total_pages)
+    out: list[int | None] = []
+    prev = None
+    for p in pages:
+        if prev is not None and p - prev > 1:
+            out.append(None)
+        out.append(p)
+        prev = p
+    return out
+
+
+def _home(tab="direct", errors=None, status=200, form=None, replaces=None, done=None, page=None, force_offer=None):
+    page = page if page is not None else request.args.get("page", 1, type=int) or 1
+    jobs, total = pipeline.list_jobs_page(page, RUNS_PER_PAGE)
+    total_pages = max(1, -(-total // RUNS_PER_PAGE))
+    page = min(max(1, page), total_pages)
     if form is None:
         form = request.form if request.method == "POST" else {}
     return render_template("index.html", tab=tab, months=list(enumerate(MONTH_NAMES, start=1)),
                            current_year=datetime.now().year, errors=errors or [],
                            jobs=jobs, active=pipeline.active_job_id(), form=form,
-                           lifecycle=run_lifecycle.annotate(jobs), replaces=replaces, done=_done_notice(done)), status
+                           lifecycle=run_lifecycle.annotate(jobs), replaces=replaces, done=_done_notice(done),
+                           page=page, total_pages=total_pages, page_window=_page_window(page, total_pages),
+                           force_offer=force_offer), status
 
 
 @app.route("/", methods=["GET"])
@@ -289,13 +314,90 @@ def supersede(job_id):
     job = pipeline.load_job(job_id) if len(job_id) == 32 else None
     if not job:
         abort(404)
+    action, reason = request.form.get("action"), request.form.get("reason")
+    force = request.form.get("force") == "1"
+    force_note = request.form.get("force_note")
     try:
-        rec = run_lifecycle.supersede(job_id, request.form.get("action"), request.form.get("reason"), request.form.get("confirm") == "1")
+        rec = run_lifecycle.supersede(job_id, action, reason, request.form.get("confirm") == "1", force=force, force_note=force_note)
     except run_lifecycle.LifecycleError as e:
-        return _home(job["mode"] if job["mode"] in pipeline.MODES else "direct", [str(e)], 409)
+        msg = str(e)
+        tab = job["mode"] if job["mode"] in pipeline.MODES else "direct"
+        if run_lifecycle.STUCK_MASTER_MARK in msg and not force:
+            # Finance's own authoritative override: offer the force-confirmation step instead of a dead end.
+            shown = msg.replace(f"[{run_lifecycle.STUCK_MASTER_MARK}] ", "")
+            return _home(tab, [shown], 409, force_offer={"job_id": job_id, "action": action, "reason": reason})
+        return _home(tab, [msg.replace(f"[{run_lifecycle.STUCK_MASTER_MARK}] ", "")], 409)
     if rec["action"] == "SUPERSEDED":                              # straight on to the replacement for the same month
         return redirect(url_for("home", tab=job["mode"], replaces=job_id, done=job_id))
     return redirect(url_for("home", tab=job["mode"], done=job_id))
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# GL Classification (2026-11-26): Finance classifies a new GL (Main grouping, Grouping/Mapping, BS or PL) so a GL that
+# post-dates the frozen reference-data authorities never blocks WF-2/WF-3/WF-4 waiting on a code change from this team.
+# See gl_override_store.py and sql/repeatable/R__29_mis_gl_classification_override_procs.sql.
+# ----------------------------------------------------------------------------------------------------------------------
+def _gl_page(errors=None, status=200, lookup_gl=None, lookup_rows=None, form=None):
+    try:
+        active = gl_override_store.list_active()
+        hist = gl_override_store.history()
+    except Exception:  # noqa: BLE001 - SQL not reachable: say so plainly, still render the page
+        active, hist = [], []
+        errors = (errors or []) + ["Active overrides and history could not be loaded (SQL Server could not be reached)."]
+    return render_template("gl_classification.html", active=active, history=hist, errors=errors or [],
+                           lookup_gl=lookup_gl, lookup_rows=lookup_rows, form=form or {}), status
+
+
+@app.route("/gl-classification", methods=["GET"])
+def gl_classification():
+    return _gl_page()
+
+
+@app.route("/gl-classification/lookup", methods=["GET"])
+def gl_classification_lookup():
+    gl = request.args.get("gl", type=int)
+    company_code = (request.args.get("company_code") or "1000").strip() or "1000"
+    if not gl:
+        return _gl_page(["Enter a GL number to look it up."], 400)
+    try:
+        rows = gl_override_store.lookup(gl, company_code)
+    except Exception:  # noqa: BLE001
+        return _gl_page(["The lookup could not be completed (SQL Server could not be reached)."], 503,
+                        lookup_gl=gl, form={"gl": gl, "company_code": company_code})
+    return _gl_page(lookup_gl=gl, lookup_rows=rows, form={"gl": gl, "company_code": company_code})
+
+
+@app.route("/gl-classification/add", methods=["POST"])
+def gl_classification_add():
+    f = request.form
+    try:
+        gl_override_store.add(f.get("gl", type=int), f.get("company_code"), f.get("gl_class"), f.get("main_grouping"),
+                              f.get("grouping_name"), f.get("schedule_name"), f.get("mapping_name"), f.get("responsible"),
+                              f.get("status"), f.get("reason"))
+    except gl_override_store.GlOverrideError as e:
+        return _gl_page([str(e)], 409, form=f)
+    return redirect(url_for("gl_classification"))
+
+
+@app.route("/gl-classification/<int:override_id>/edit", methods=["POST"])
+def gl_classification_edit(override_id):
+    f = request.form
+    try:
+        gl_override_store.edit(override_id, f.get("gl_class"), f.get("main_grouping"), f.get("grouping_name"),
+                               f.get("schedule_name"), f.get("mapping_name"), f.get("responsible"),
+                               f.get("status"), f.get("reason"))
+    except gl_override_store.GlOverrideError as e:
+        return _gl_page([str(e)], 409)
+    return redirect(url_for("gl_classification"))
+
+
+@app.route("/gl-classification/<int:override_id>/retire", methods=["POST"])
+def gl_classification_retire(override_id):
+    try:
+        gl_override_store.retire(override_id, request.form.get("reason"))
+    except gl_override_store.GlOverrideError as e:
+        return _gl_page([str(e)], 409)
+    return redirect(url_for("gl_classification"))
 
 
 if __name__ == "__main__":

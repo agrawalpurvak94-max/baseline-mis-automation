@@ -51,7 +51,7 @@ class FakeSql:
             raise RuntimeError("SQL down")
         self.calls.append((sql.split()[1], params))
         if "usp_run_supersede" in sql:
-            job_id, period, action, reason, actor, basis, state, mode, master, ofile, osha, n8n, runs = params
+            job_id, period, action, reason, actor, basis, state, mode, master, ofile, osha, n8n, runs, force, force_note = params
             if job_id in self.superseded:
                 raise RuntimeError("mis.usp_run_supersede: this submission has already been deleted or superseded. [50985]")
             self.superseded[job_id] = {"period": period, "action": action, "reason": reason, "actor": actor, "basis": basis, "state": state}
@@ -206,7 +206,7 @@ class TestAuditHistoryIsPreserved:
         jid = mk(env)
         do(jid)
         params = next(p for n, p in env.calls if n == "mis.usp_run_supersede")
-        runs = {r["run_id"]: r["role"] for r in json.loads(params[-1])}
+        runs = {r["run_id"]: r["role"] for r in json.loads(params[12])}
         assert runs == {"MED-MIS-1": "MASTER", "WF4-PRE": "WF4_PRESTAGE", "C1": "WF-1", "C4": "WF-4"}
         assert params[0] == jid and params[1] == "2026-11" and params[2] == "SUPERSEDED"
         assert params[10] == "cd" * 32                                              # the workbook's SHA-256 is on the decision row
@@ -247,6 +247,27 @@ class TestFailedAndPartiallyCompletedRunsAreHandledSafely:
         with pytest.raises(lc.LifecycleError, match="still shows this run's WF-6 master"):
             do(jid)
         assert not env.superseded
+
+    def test_a_stuck_master_can_be_forced_through_by_finance(self, env):
+        jid = mk(env, state="failed", master="M-RUN")
+        env.masters["M-RUN"] = {"status": "RUNNING", "age_min": 4}
+        rec = lc.supersede(jid, "SUPERSEDED", "Wrong RAW TB", True, force=True, force_note="Checked n8n executions list, nothing running.")
+        assert rec["action"] == "SUPERSEDED" and rec["force_override"] is True
+        assert "FORCE OVERRIDE" in rec["checked"]
+
+    def test_forcing_without_a_note_is_refused_and_nothing_changes(self, env):
+        jid = mk(env, state="failed", master="M-RUN")
+        env.masters["M-RUN"] = {"status": "RUNNING", "age_min": 4}
+        with pytest.raises(lc.LifecycleError, match="its own note"):
+            lc.supersede(jid, "SUPERSEDED", "Wrong RAW TB", True, force=True, force_note="")
+        assert not env.superseded
+
+    def test_force_is_recorded_in_sql_as_a_distinct_flag_not_silently_merged_into_the_reason(self, env):
+        jid = mk(env, state="failed", master="M-RUN")
+        env.masters["M-RUN"] = {"status": "RUNNING", "age_min": 4}
+        lc.supersede(jid, "SUPERSEDED", "Wrong RAW TB", True, force=True, force_note="Checked n8n, idle.")
+        params = next(p for n, p in env.calls if n == "mis.usp_run_supersede")
+        assert params[13] == 1 and params[14] == "Checked n8n, idle."
 
     def test_an_old_running_master_is_an_abandoned_attempt_and_does_not_block(self, env):
         jid = mk(env, state="failed", master="M-OLD", finished="2026-11-19T08:00:00Z")

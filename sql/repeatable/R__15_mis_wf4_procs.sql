@@ -208,7 +208,7 @@ BEGIN
       ON op.version_id = @v_bspl AND op.source_authority = 'BS_PL_WORKBOOK'
      AND op.side = 'PL' AND op.cocd = @company_code AND op.gl = l.gl
     LEFT JOIN ref.gl_classification_override ov
-      ON ov.company_code = @company_code AND ov.gl = l.gl
+      ON ov.company_code = @company_code AND ov.gl = l.gl AND ov.is_active = 1
     WHERE l.run_id = @run_id AND l.gl_class = 'PL';
 
     INSERT ctl.finding (run_id, workflow_code, step_code, seq, code, severity, source,

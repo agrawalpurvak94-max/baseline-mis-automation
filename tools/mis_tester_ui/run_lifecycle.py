@@ -83,10 +83,18 @@ def eligibility(job: dict | None) -> tuple[bool, str]:
     return True, ""
 
 
-def safety_check(job: dict) -> str:
+STUCK_MASTER_MARK = "STUCK_MASTER_RUN"     # app.py matches this to offer the force-confirmation step, never shown to Finance verbatim
+
+
+def safety_check(job: dict, force: bool = False) -> str:
     """Refuses (raises LifecycleError) while the run could still be executing; otherwise returns what was verified, for the audit
     record. Completed runs are finished by definition. A failed/interrupted run is checked against SQL's own WF-6 master row and,
-    when it ended only moments ago, against n8n's running executions. Read-only: n8n and SQL are never changed here."""
+    when it ended only moments ago, against n8n's running executions. Read-only: n8n and SQL are never changed here.
+
+    `force=True` is Finance's own explicit override of ONE check only: a WF-6 master row stuck at SQL state RUNNING because its
+    chain crashed before mis.usp_wf6_finish ever ran (a real, documented failure mode - a run can be stuck this way forever).
+    The n8n live-running-execution check below is NEVER affected by `force`: that is the one signal that reflects whether
+    something is actually executing right now, and it is never bypassed."""
     notes = []
     mrid = (job.get("lineage") or {}).get("master_run_id")
     if job.get("state") in ("completed", "review"):
@@ -98,14 +106,21 @@ def safety_check(job: dict) -> str:
             raise LifecycleError("SQL Server could not be reached, so it cannot be confirmed that this run has stopped. Nothing was changed. "
                                  "Start the MIS services and try again.") from e
         if rows and rows[0]["status"] == "RUNNING" and (rows[0]["age_min"] is None or rows[0]["age_min"] < RECENT_MINUTES):
-            raise LifecycleError(f"SQL still shows this run's WF-6 master ({mrid}) as running (started {rows[0]['age_min']} minute(s) ago). "
-                                 f"It may still be executing in n8n. Wait for it to finish, or for {RECENT_MINUTES} minutes to pass, then try again.")
-        notes.append(f"SQL master {mrid}: " + (rows[0]["status"] if rows else "no row"))
+            if not force:
+                raise LifecycleError(f"[{STUCK_MASTER_MARK}] SQL still shows this run's WF-6 master ({mrid}) as running (started "
+                                     f"{rows[0]['age_min']} minute(s) ago). It may still be executing in n8n, or this may be a stale "
+                                     f"row left by a chain that crashed before finishing. Wait for it to finish, or for "
+                                     f"{RECENT_MINUTES} minutes to pass, then try again - or force the decision through once you "
+                                     f"have confirmed in n8n that nothing is actually running.")
+            notes.append(f"FORCE OVERRIDE: SQL master {mrid} still shows RUNNING (age {rows[0]['age_min']} min) - "
+                         f"Finance confirmed outside this application that nothing is actually executing")
+        else:
+            notes.append(f"SQL master {mrid}: " + (rows[0]["status"] if rows else "no row"))
     else:
         notes.append("no SQL master run (stopped before WF-6 opened)")
     recent = _minutes_since(job.get("finished_utc"))
     if recent is not None and recent < RECENT_MINUTES:
-        n = pipeline.n8n_running_count()
+        n = pipeline.n8n_running_count()        # the live signal: never skipped, never affected by `force`
         if n:
             raise LifecycleError(f"n8n reports {n} execution(s) still running and this run ended only {int(recent)} minute(s) ago. "
                                  f"Wait until n8n is idle, then try again.")
@@ -118,9 +133,13 @@ def safety_check(job: dict) -> str:
 # ----------------------------------------------------------------------------------------------------------------------
 # the action
 # ----------------------------------------------------------------------------------------------------------------------
-def supersede(job_id: str, action: str, reason: str, confirmed: bool) -> dict:
+def supersede(job_id: str, action: str, reason: str, confirmed: bool, force: bool = False, force_note: str | None = None) -> dict:
     """Delete (soft) or supersede one finished submission. Raises LifecycleError, with nothing changed, if any rule is not met.
-    Order: validate -> safety checks -> SQL decision row (the authority) -> the submission's own record. Returns the record."""
+    Order: validate -> safety checks -> SQL decision row (the authority) -> the submission's own record. Returns the record.
+
+    `force`/`force_note`: Finance's explicit, separately-confirmed override of the one stale-SQL-state guard in `safety_check`
+    (a WF-6 master row stuck at RUNNING by a crashed chain). Never affects the live n8n-running check, and is always recorded
+    (force_override=1, force_note) on the decision row so the override itself is part of the permanent audit trail."""
     if not confirmed:
         raise LifecycleError("Please tick the confirmation box. Nothing was changed.")
     action = (action or "").strip().upper()
@@ -131,21 +150,27 @@ def supersede(job_id: str, action: str, reason: str, confirmed: bool) -> dict:
         raise LifecycleError(f"A reason is required (at least {MIN_REASON} characters) so the audit trail explains why. Nothing was changed.")
     if len(reason) > MAX_REASON:
         raise LifecycleError(f"The reason is too long (limit {MAX_REASON} characters). Nothing was changed.")
+    force_note = re.sub(r"\s+", " ", (force_note or "")).strip() or None
+    if force and (not force_note or len(force_note) < MIN_REASON):
+        raise LifecycleError(f"Forcing this decision through requires its own note (at least {MIN_REASON} characters) confirming "
+                             f"what was checked in n8n. Nothing was changed.")
     with pipeline._LOCK:                                                 # the same lock that starts a run: no start can slip in between
         job = pipeline.load_job(job_id)
         ok, why = eligibility(job)
         if not ok:
             raise LifecycleError(why + " Nothing was changed.")
-        checked = safety_check(job)
+        checked = safety_check(job, force=force)
         who, basis = pipeline.actor()
         res = job.get("result") or {}
         try:
             rows = pipeline.sql_call(
                 "EXEC mis.usp_run_supersede @job_id = ?, @reporting_period = ?, @action = ?, @reason = ?, @actor = ?, @identity_basis = ?, "
-                "@job_state = ?, @mode = ?, @master_run_id = ?, @output_file = ?, @output_sha256 = ?, @n8n_check = ?, @run_ids = ?",
+                "@job_state = ?, @mode = ?, @master_run_id = ?, @output_file = ?, @output_sha256 = ?, @n8n_check = ?, @run_ids = ?, "
+                "@force = ?, @force_note = ?",
                 (job_id, job["period"], action, reason, who, basis, job["state"], job.get("mode"),
                  (job.get("lineage") or {}).get("master_run_id"), res.get("output_file"),
-                 (str(res["output_sha256"]).lower() if res.get("output_sha256") else None), checked, json.dumps(run_ids_of(job))))
+                 (str(res["output_sha256"]).lower() if res.get("output_sha256") else None), checked, json.dumps(run_ids_of(job)),
+                 1 if force else 0, force_note))
         except Exception as e:  # noqa: BLE001
             if "50985" in " ".join(str(a) for a in e.args):               # SQL already holds the decision: bring the submission's record in line
                 try:
@@ -159,7 +184,7 @@ def supersede(job_id: str, action: str, reason: str, confirmed: bool) -> dict:
                "supersession_id": int(rows[0]["supersession_id"]) if rows else None,
                "sql_runs": [{"run_id": r["run_id"], "role": r["role"], "n8n_execution_id": r.get("n8n_execution_id")} for r in rows],
                "checked": checked, "output_file": res.get("output_file"), "output_sha256": res.get("output_sha256"),
-               "files_retained": True}
+               "files_retained": True, "force_override": force, "force_note": force_note}
         _record_on_job(job, rec)
         return rec
 
@@ -197,6 +222,7 @@ def reconcile(job_id: str) -> bool:
                          "identity_basis": row["identity_basis"], "action_utc": str(row["action_utc"]), "state_at_action": row["job_state"],
                          "supersession_id": int(row["supersession_id"]), "sql_runs": [], "checked": row.get("n8n_check"),
                          "output_file": row.get("output_file"), "output_sha256": row.get("output_sha256"), "files_retained": True,
+                         "force_override": bool(row.get("force_override")), "force_note": row.get("force_note"),
                          "reconciled_from_sql": True})
     return True
 

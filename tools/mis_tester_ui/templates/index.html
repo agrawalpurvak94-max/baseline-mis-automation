@@ -77,6 +77,24 @@
     {{ replaces.actor }} on {{ replaces.when }} (reason: {{ replaces.reason }}). The run you start now is recorded as its replacement.
     If the Manual Entries need correcting, attach the corrected Manual Entries file below.</div>
 {% endif %}
+{% if force_offer %}
+  <div class="box warn">
+    <strong>SQL still shows this run as active, but it may be stale from a crashed run.</strong> Finance can force this decision
+    through after confirming in n8n (the pilot's own n8n UI, normally at <code>:5678</code>) that nothing is actually running for
+    this submission. This override is itself recorded on the audit trail.
+    <form action="/supersede/{{ force_offer.job_id }}" method="post" style="margin-top:10px">
+      <input type="hidden" name="action" value="{{ force_offer.action }}">
+      <input type="hidden" name="reason" value="{{ force_offer.reason }}">
+      <input type="hidden" name="force" value="1">
+      <label for="force-note">What did you check in n8n? (required)</label>
+      <textarea id="force-note" name="force_note" required minlength="5" maxlength="400"
+                placeholder="e.g. Checked n8n executions list at 14:05 UTC - nothing running for this period."></textarea>
+      <label class="inline" style="font-weight:normal"><input type="checkbox" name="confirm" value="1" required>
+        I confirm this run is not actually executing and the decision should be forced through.</label>
+      <button type="submit" style="margin-top:8px">Force {{ force_offer.action|lower }} anyway</button>
+    </form>
+  </div>
+{% endif %}
 
 <nav class="tabs">
   <a href="/?tab=fullsap" class="{{ 'on' if tab == 'fullsap' }}">Full MIS Processing</a>
@@ -154,6 +172,21 @@
     </tr>
     {% endfor %}
   </table>
+  {% if total_pages and total_pages > 1 %}
+  <div class="pager" style="margin-top:14px; display:flex; gap:6px; flex-wrap:wrap; align-items:center">
+    {% if page > 1 %}<a class="btn secondary" href="/?tab={{ tab }}&page={{ page - 1 }}">&laquo; Prev</a>{% endif %}
+    {% for p in page_window %}
+      {% if p is none %}
+        <span style="padding:0 4px; color:var(--muted)">&hellip;</span>
+      {% elif p == page %}
+        <span class="btn" style="cursor:default">{{ p }}</span>
+      {% else %}
+        <a class="btn secondary" href="/?tab={{ tab }}&page={{ p }}">{{ p }}</a>
+      {% endif %}
+    {% endfor %}
+    {% if page < total_pages %}<a class="btn secondary" href="/?tab={{ tab }}&page={{ page + 1 }}">Next &raquo;</a>{% endif %}
+  </div>
+  {% endif %}
 </div>
 {% endif %}
 <script>

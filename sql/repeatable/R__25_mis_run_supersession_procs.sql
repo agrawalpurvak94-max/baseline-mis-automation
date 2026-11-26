@@ -17,7 +17,9 @@ CREATE OR ALTER PROCEDURE mis.usp_run_supersede
     @output_file      nvarchar(260) = NULL,
     @output_sha256    char(64)      = NULL,
     @n8n_check        nvarchar(300) = NULL,
-    @run_ids          nvarchar(max) = N'[]'
+    @run_ids          nvarchar(max) = N'[]',
+    @force            bit           = 0,
+    @force_note       nvarchar(400) = NULL
 AS
 BEGIN
     SET NOCOUNT ON; SET XACT_ABORT ON;
@@ -50,18 +52,23 @@ BEGIN
     -- a run id that does not exist is a typo or a different database: refuse rather than record a dangling reference
     IF EXISTS (SELECT 1 FROM @r x WHERE NOT EXISTS (SELECT 1 FROM run.run rr WHERE rr.run_id = x.run_id))
         THROW 50989, N'mis.usp_run_supersede: a listed run id is not a known run - nothing was recorded.', 1;
-    -- the database's own guard against deleting a run that is still executing (the application checks too; this one cannot be bypassed)
-    IF EXISTS (SELECT 1 FROM calc.wf6_result w JOIN @r x ON x.run_id = w.run_id
+    -- the database's own guard against deleting a run that is still executing (the application checks too; this one cannot be bypassed) --
+    -- UNLESS @force = 1: a crashed chain can leave this row stuck at RUNNING forever (it never reached mis.usp_wf6_finish), and Finance
+    -- must be able to get an authoritative decision through once they have confirmed (outside this check) that nothing is really running.
+    -- The live n8n-running-execution check the application performs is NEVER bypassed by @force -- only this stale SQL-row guard is.
+    IF @force = 0 AND EXISTS (SELECT 1 FROM calc.wf6_result w JOIN @r x ON x.run_id = w.run_id
                WHERE w.status = 'RUNNING' AND w.started_utc >= DATEADD(minute, -30, SYSUTCDATETIME()))
-        THROW 50986, N'mis.usp_run_supersede: this submission still has a WF-6 master run in progress (started in the last 30 minutes). Wait for it to finish.', 1;
+        THROW 50986, N'mis.usp_run_supersede: this submission still has a WF-6 master run in progress (started in the last 30 minutes). Wait for it to finish, or force the decision through after confirming in n8n that nothing is actually running.', 1;
+    IF @force = 1 AND (@force_note IS NULL OR LEN(LTRIM(RTRIM(@force_note))) < 5)
+        THROW 50986, N'mis.usp_run_supersede: a forced decision requires its own note (at least 5 characters) confirming what was checked.', 1;
     IF @master_run_id IS NOT NULL AND EXISTS (SELECT 1 FROM calc.wf6_result w WHERE w.run_id = @master_run_id AND w.reporting_period <> @reporting_period)
         THROW 50987, N'mis.usp_run_supersede: the master run belongs to a different reporting period.', 1;
 
     BEGIN TRAN;
     INSERT ctl.run_supersession (job_id, reporting_period, action, reason, mode, job_state, master_run_id, output_file, output_sha256,
-                                 actor, identity_basis, n8n_check)
+                                 actor, identity_basis, n8n_check, force_override, force_note)
     VALUES (@job_id, @reporting_period, @action, LTRIM(RTRIM(@reason)), @mode, @job_state, @master_run_id, @output_file, @output_sha256,
-            LTRIM(RTRIM(@actor)), @identity_basis, @n8n_check);
+            LTRIM(RTRIM(@actor)), @identity_basis, @n8n_check, @force, LTRIM(RTRIM(@force_note)));
     DECLARE @sid int = SCOPE_IDENTITY();
     INSERT ctl.run_supersession_run (supersession_id, run_id, role) SELECT @sid, run_id, role FROM @r;
     COMMIT;
@@ -104,7 +111,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
     SELECT s.supersession_id, s.job_id, s.reporting_period, s.action, s.reason, s.job_state, s.master_run_id, s.output_file, s.output_sha256,
-           s.actor, s.identity_basis, s.action_utc, s.n8n_check,
+           s.actor, s.identity_basis, s.action_utc, s.n8n_check, s.force_override, s.force_note,
            run_count = (SELECT COUNT(*) FROM ctl.run_supersession_run r WHERE r.supersession_id = s.supersession_id),
            replacement_job_id = (SELECT TOP (1) l.replacement_job_id FROM ctl.run_replacement_link l WHERE l.supersession_id = s.supersession_id ORDER BY l.link_id DESC),
            replacement_stage  = (SELECT TOP (1) l.stage FROM ctl.run_replacement_link l WHERE l.supersession_id = s.supersession_id ORDER BY l.link_id DESC)

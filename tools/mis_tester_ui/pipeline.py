@@ -140,7 +140,8 @@ def load_job(job_id: str) -> dict | None:
         return json.load(f)
 
 
-def list_jobs(limit: int = 15) -> list[dict]:
+def _all_jobs_sorted() -> list[dict]:
+    """Every submission on disk, newest first. The one full scan behind both list_jobs() and list_jobs_page()."""
     out = []
     root = CFG["results_dir"]
     if not os.path.isdir(root):
@@ -150,7 +151,22 @@ def list_jobs(limit: int = 15) -> list[dict]:
         if j:
             out.append(j)
     out.sort(key=lambda j: j.get("created_utc", ""), reverse=True)
-    return out[:limit]
+    return out
+
+
+def list_jobs(limit: int = 15) -> list[dict]:
+    return _all_jobs_sorted()[:limit]
+
+
+def list_jobs_page(page: int = 1, per_page: int = 12) -> tuple[list[dict], int]:
+    """(jobs on this page, total submission count), newest first. Page 1 is the first page; an out-of-range page clamps to the
+    last one that has rows (never raises - Run History pagination should never 404 on a stale link)."""
+    all_jobs = _all_jobs_sorted()
+    total = len(all_jobs)
+    pages = max(1, -(-total // per_page))          # ceil division without importing math
+    page = min(max(1, page), pages)
+    start = (page - 1) * per_page
+    return all_jobs[start:start + per_page], total
 
 
 def log(job: dict, msg: str) -> None:
@@ -1064,14 +1080,22 @@ def run_process(cmd: list[str], on_line=None) -> tuple[int, str]:
 
 
 def _write_input_zone(name: str, b: bytes) -> None:
-    """Never overwrites: exclusive create; an existing identical file is accepted, a different one refused."""
+    """Writes the Input-zone copy a run's own files are staged under. An existing identical file is a no-op.
+
+    2026-11-26: a DIFFERENT existing file at this name is now OVERWRITTEN, not refused. This is only ever called
+    from inside _run(), which already checked period_block() as its very first step - so by the time this runs,
+    the reporting period is confirmed open for a fresh run (either nothing has run for it yet, or every earlier
+    run was superseded/deleted). A content mismatch at this point is stale staging data from that superseded
+    attempt (e.g. Finance re-running the month with a corrected SAP export under the same canonical name,
+    MIS_FBL3N_<period>.xlsx etc.) - not a conflict to block on. The published OUTPUT workbook keeps its own,
+    separate, genuinely-immutable never-overwrite rule (File Service ALREADY_EXISTS, see _friendly()) - that
+    protects a finished deliverable; this is only transient upload staging for WF-0/WF-1 to read."""
     path = os.path.join(CFG["input_dir"], name)
     if os.path.exists(path):
         with open(path, "rb") as f:
             if sha256(f.read()) == sha256(b):
                 return
-        raise RuntimeError(f"refusing to overwrite a different existing Input file: {name}")
-    with open(path, "xb") as f:
+    with open(path, "wb") as f:
         f.write(b)
 
 

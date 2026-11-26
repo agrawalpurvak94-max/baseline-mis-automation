@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}GL Classification{% endblock %}
+{% block body %}
+<div class="card">
+  <h1>GL Classification</h1>
+  <p class="sub">A GL that is genuinely new (not yet in either frozen PL/BS classification authority) blocks WF-2 / WF-3 / WF-4 until it is
+    classified here. Nothing invented: classify it the way Finance actually treats it, with a reason, and the next run of that month
+    picks it up automatically &mdash; no code or SQL change needed from the project team.</p>
+  {% for e in errors %}<div class="box bad">{{ e }}</div>{% endfor %}
+
+  <h2>1. Check a GL first</h2>
+  <p class="sub">Enter a GL code to see everything already known about it &mdash; an active override, both PL/BS mapping authorities, and
+    the chart of accounts &mdash; before deciding whether a new override is even needed.</p>
+  <form action="/gl-classification/lookup" method="get">
+    <div class="row">
+      <div>
+        <label for="lookup-gl">GL code</label>
+        <input type="number" id="lookup-gl" name="gl" value="{{ form.get('gl', '') }}" required>
+      </div>
+      <div>
+        <label for="lookup-cocd">Company code</label>
+        <input type="text" id="lookup-cocd" name="company_code" value="{{ form.get('company_code', '1000') }}">
+      </div>
+    </div>
+    <div style="margin-top:16px"><button type="submit">Check this GL</button></div>
+  </form>
+  {% if lookup_gl %}
+    <h3 style="margin-top:20px">What is known about GL {{ lookup_gl }} today</h3>
+    {% if lookup_rows %}
+      <table>
+        <tr><th>Source</th><th>BS/PL</th><th>Main grouping</th><th>Grouping / Mapping name</th><th>Schedule / Responsible</th></tr>
+        {% for r in lookup_rows %}
+        <tr><td>{{ r.source }}</td><td>{{ r.side }}</td><td>{{ r.main_grouping }}</td><td>{{ r.grouping_name }}</td><td>{{ r.extra or '' }}</td></tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <div class="box warn">GL {{ lookup_gl }} has no row anywhere &mdash; no active override, and no row in either classification authority
+        or the chart of accounts. If it appears in a live RAW TB, classify it below so the run does not block.</div>
+    {% endif %}
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>2. Add a GL classification</h2>
+  <form action="/gl-classification/add" method="post">
+    <div class="row">
+      <div>
+        <label for="add-gl">GL code</label>
+        <input type="number" id="add-gl" name="gl" required>
+      </div>
+      <div>
+        <label for="add-cocd">Company code</label>
+        <input type="text" id="add-cocd" name="company_code" value="1000" required>
+      </div>
+    </div>
+    <label>BS or PL?</label>
+    <label class="inline" style="font-weight:normal"><input type="radio" name="gl_class" value="PL" checked onclick="glShowSide('add', 'PL')"> PL (Profit &amp; Loss)</label>
+    <label class="inline" style="font-weight:normal"><input type="radio" name="gl_class" value="BS" onclick="glShowSide('add', 'BS')"> BS (Balance Sheet)</label>
+
+    <label for="add-main">Main grouping</label>
+    <input type="text" id="add-main" name="main_grouping" placeholder="e.g. Tax, Sales, Expenses" required>
+
+    <div id="gl-add-pl-fields">
+      <label for="add-grouping">Grouping (PL)</label>
+      <input type="text" id="add-grouping" name="grouping_name" placeholder="e.g. Tax, Sales Promotion">
+    </div>
+    <div id="gl-add-bs-fields" style="display:none">
+      <label for="add-mapping">Mapping name (BS)</label>
+      <input type="text" id="add-mapping" name="mapping_name" placeholder="e.g. Current Assets">
+      <label for="add-schedule">Schedule name (BS, optional)</label>
+      <input type="text" id="add-schedule" name="schedule_name">
+      <label for="add-responsible">Responsible (BS, optional)</label>
+      <input type="text" id="add-responsible" name="responsible">
+    </div>
+
+    <label>Status</label>
+    <label class="inline" style="font-weight:normal"><input type="radio" name="status" value="PROVISIONAL" checked> Provisional (best judgement, not yet confirmed by Finance)</label>
+    <label class="inline" style="font-weight:normal"><input type="radio" name="status" value="CONFIRMED"> Confirmed</label>
+
+    <label for="add-reason">Reason (required)</label>
+    <textarea id="add-reason" name="reason" required minlength="5" maxlength="400" placeholder="Why is this GL classified this way? e.g. 'New GL first seen in the 2026-11 RAW TB; Finance treats it as Tax, same as the adjacent GL 5502000.'"></textarea>
+
+    <div style="margin-top:18px"><button type="submit">Add classification</button></div>
+    <div class="hint" style="margin-top:8px">This takes effect the next time WF-2 / WF-3 / WF-4 runs &mdash; nothing is re-run automatically.</div>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Active GL classifications</h2>
+  {% if active %}
+  <table>
+    <tr><th>GL</th><th>Co.</th><th>BS/PL</th><th>Main grouping</th><th>Grouping / Mapping</th><th>Schedule</th><th>Responsible</th><th>Status</th><th>Added by</th><th>Added (UTC)</th><th>Reason</th><th></th></tr>
+    {% for o in active %}
+    <tr>
+      <td class="mono">{{ o.gl }}</td><td>{{ o.company_code }}</td><td>{{ o.gl_class }}</td><td>{{ o.main_grouping }}</td>
+      <td>{{ o.grouping_name or o.mapping_name or '' }}</td><td>{{ o.schedule_name or '' }}</td><td>{{ o.responsible or '' }}</td>
+      <td><span class="pill {{ 'ok' if o.status == 'CONFIRMED' else 'warn' }}">{{ o.status }}</span></td>
+      <td>{{ o.added_by }}</td><td>{{ o.added_utc }}</td><td>{{ o.reason }}</td>
+      <td>
+        <details class="sup">
+          <summary>Edit&hellip;</summary>
+          <form action="/gl-classification/{{ o.override_id }}/edit" method="post">
+            <div class="hint">Corrects this classification without a separate delete-then-add step. GL and company code cannot be
+              changed here &mdash; if the GL itself was wrong, delete this and add the correct GL instead. The old values stay in the
+              history below exactly as they were, followed by what you changed them to.</div>
+            <label>BS or PL?</label>
+            <label class="inline" style="font-weight:normal"><input type="radio" name="gl_class" value="PL" {{ 'checked' if o.gl_class == 'PL' }} onclick="glShowSide('{{ o.override_id }}', 'PL')"> PL</label>
+            <label class="inline" style="font-weight:normal"><input type="radio" name="gl_class" value="BS" {{ 'checked' if o.gl_class == 'BS' }} onclick="glShowSide('{{ o.override_id }}', 'BS')"> BS</label>
+            <label for="gl-edit-main-{{ o.override_id }}">Main grouping</label>
+            <input type="text" id="gl-edit-main-{{ o.override_id }}" name="main_grouping" value="{{ o.main_grouping }}" required>
+            <div id="gl-{{ o.override_id }}-pl-fields" style="display:{{ 'none' if o.gl_class == 'BS' else '' }}">
+              <label for="gl-edit-grouping-{{ o.override_id }}">Grouping (PL)</label>
+              <input type="text" id="gl-edit-grouping-{{ o.override_id }}" name="grouping_name" value="{{ o.grouping_name or '' }}" {{ 'required' if o.gl_class != 'BS' }}>
+            </div>
+            <div id="gl-{{ o.override_id }}-bs-fields" style="display:{{ '' if o.gl_class == 'BS' else 'none' }}">
+              <label for="gl-edit-mapping-{{ o.override_id }}">Mapping name (BS)</label>
+              <input type="text" id="gl-edit-mapping-{{ o.override_id }}" name="mapping_name" value="{{ o.mapping_name or '' }}" {{ 'required' if o.gl_class == 'BS' }}>
+              <label for="gl-edit-schedule-{{ o.override_id }}">Schedule name (BS, optional)</label>
+              <input type="text" id="gl-edit-schedule-{{ o.override_id }}" name="schedule_name" value="{{ o.schedule_name or '' }}">
+              <label for="gl-edit-responsible-{{ o.override_id }}">Responsible (BS, optional)</label>
+              <input type="text" id="gl-edit-responsible-{{ o.override_id }}" name="responsible" value="{{ o.responsible or '' }}">
+            </div>
+            {# note: this row's field ids are "gl-{override_id}-pl-fields"/"gl-{override_id}-bs-fields", matched by glShowSide(id, side) below #}
+            <label>Status</label>
+            <label class="inline" style="font-weight:normal"><input type="radio" name="status" value="PROVISIONAL" {{ 'checked' if o.status != 'CONFIRMED' }}> Provisional</label>
+            <label class="inline" style="font-weight:normal"><input type="radio" name="status" value="CONFIRMED" {{ 'checked' if o.status == 'CONFIRMED' }}> Confirmed</label>
+            <label for="gl-edit-reason-{{ o.override_id }}">Reason for this correction (required)</label>
+            <textarea id="gl-edit-reason-{{ o.override_id }}" name="reason" required minlength="5" maxlength="400" placeholder="Why is this being corrected? e.g. 'Entered as Sales by mistake; should be Tax.'"></textarea>
+            <button type="submit">Save correction</button>
+          </form>
+        </details>
+        <details class="sup">
+          <summary>Delete&hellip;</summary>
+          <form action="/gl-classification/{{ o.override_id }}/retire" method="post">
+            <div class="hint">Not erased &mdash; the full classification stays on record in the history below. GL {{ o.gl }} will again
+              block the chain (fail-closed) until a corrected classification is added.</div>
+            <label for="gl-retire-reason-{{ o.override_id }}">Reason (required)</label>
+            <textarea id="gl-retire-reason-{{ o.override_id }}" name="reason" required minlength="5" maxlength="400" placeholder="Why is this classification being removed?"></textarea>
+            <button type="submit">Confirm delete</button>
+          </form>
+        </details>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <div class="box info">No active GL classifications. Deletion mostly will not happen &mdash; but every add and delete is kept in the history below either way.</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>History</h2>
+  <p class="sub">Every add and delete, in order, newest first &mdash; who, when, why, and the full classification at that moment.</p>
+  {% if history %}
+  <table>
+    <tr><th>When (UTC)</th><th>GL</th><th>Co.</th><th>Action</th><th>BS/PL</th><th>Main grouping</th><th>Grouping / Mapping</th><th>Status</th><th>By</th><th>Reason</th></tr>
+    {% for h in history %}
+    <tr>
+      <td>{{ h.action_utc }}</td><td class="mono">{{ h.gl }}</td><td>{{ h.company_code }}</td>
+      <td><span class="pill {{ 'ok' if h.action == 'ADDED' else 'bad' }}">{{ h.action }}</span></td>
+      <td>{{ h.gl_class }}</td><td>{{ h.main_grouping }}</td><td>{{ h.grouping_name or h.mapping_name or '' }}</td>
+      <td>{{ h.status }}</td><td>{{ h.actor }}</td><td>{{ h.reason }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <div class="box info">No history yet.</div>
+  {% endif %}
+</div>
+<script>
+function glShowSide(rowId, side) {
+  var pl = document.getElementById('gl-' + rowId + '-pl-fields'), bs = document.getElementById('gl-' + rowId + '-bs-fields');
+  pl.style.display = (side === 'PL') ? '' : 'none';
+  bs.style.display = (side === 'BS') ? '' : 'none';
+  var grouping = pl.querySelector('input[name=grouping_name]'), mapping = bs.querySelector('input[name=mapping_name]');
+  if (grouping) grouping.required = (side === 'PL');
+  if (mapping) mapping.required = (side === 'BS');
+}
+</script>
+{% endblock %}
