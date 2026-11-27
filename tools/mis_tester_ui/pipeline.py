@@ -67,7 +67,10 @@ CFG = {
     "wbb_base": os.environ.get("MIS_WBB_BASE_URL", "https://127.0.0.1:18444"),
     "n8n_base": os.environ.get("N8N_BASE_URL", "http://localhost:5678"),
     "n8n_key_file": os.environ.get("MIS_N8N_KEY_FILE", r"C:\Medreich-Replica\secrets\n8n_api_key.txt"),
-    "sql_conn_file": os.path.join(REPO, "secrets", "mis_dev_app.connection.txt"),
+    # 2026-11-27: externalised (DEPLOYMENT_GUIDE.md already told a customer installer to "point the
+    # relevant script's path at it" -- this was the one CFG entry that still ignored that and silently
+    # fell back to the dev-laptop path instead of failing loud). MIS_SQL_CONN_FILE takes precedence.
+    "sql_conn_file": os.environ.get("MIS_SQL_CONN_FILE", os.path.join(REPO, "secrets", "mis_dev_app.connection.txt")),
     "e2e_script": os.path.join(REPO, "tools", "run_five_month_e2e_live.py"),
     "wf0_driver": os.path.join(REPO, "tests", "live_n8n", "mis_wf0_live.py"),
     "wf0_mode": "TEST",                 # PRODUCTION is refused by SQL while DL-028 is open

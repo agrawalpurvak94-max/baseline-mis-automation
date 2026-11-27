@@ -13,7 +13,12 @@ param(
     [ValidateSet('Status', 'Apply')][string]$Mode = 'Status',
     [string]$MigrationsDir = '',
     [string]$RepeatableDir = '',
-    [string]$EvidenceRoot = 'C:\Medreich-Replica\Medreich-MIS-Dev\test-output\evidence\migrations'
+    [string]$EvidenceRoot = 'C:\Medreich-Replica\Medreich-MIS-Dev\test-output\evidence\migrations',
+    # 2026-11-27: additive. Previously New-MisConnection was called with no -SecretsFile, so this script could only
+    # ever target its own hard-coded dev-laptop default path -- there was no way to point it at a different
+    # instance (e.g. a disposable blank-DB test) without risking the real secrets file. Omitting it keeps the
+    # exact prior behaviour (New-MisConnection's own default).
+    [string]$SecretsFile = ''
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -32,7 +37,9 @@ function Say([string]$m) { $line = '{0} {1}' -f (Get-Date).ToUniversalTime().ToS
 # Same configured database name New-MisConnection itself validated against (Phase B2.2):
 # $env:MIS_SQL_DATABASE if set, else the backward-compatible 'MedreichMIS_Dev' default.
 $expectedDb = if ($env:MIS_SQL_DATABASE) { $env:MIS_SQL_DATABASE } else { 'MedreichMIS_Dev' }
-$conn = New-MisConnection -ApplicationName 'MIS-Migrate'
+$connArgs = @{ ApplicationName = 'MIS-Migrate' }
+if ($SecretsFile) { $connArgs['SecretsFile'] = $SecretsFile }
+$conn = New-MisConnection @connArgs
 $failed = $null
 $applied = 0
 try {

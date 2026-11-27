@@ -1,6 +1,30 @@
-# n8n service-URL centralization -- implemented (Phase B2.2)
+# n8n service-URL centralization -- SUPERSEDED 2026-11-27
 
-**Status: implemented.** Phase B2.1 investigated and recommended this change without making it;
+> **This entire mechanism was reverted on 2026-11-27 and is kept below only as historical record.**
+> Live testing against the project's actual n8n instance (version 2.29.10, confirmed via
+> `docker exec n8n n8n --version`) showed `N8N_BLOCK_ENV_ACCESS_IN_NODE` blocks ANY `$env` read
+> inside a node expression -- including one guarded by `||` as this phase built -- *before* the
+> fallback is ever evaluated. Every WF-0.1/WF-0.2 v2 submission against the real instance failed
+> at its own Config node as a direct result. The fix (same day): every live generator script
+> (`n8n/build_mis_wf1.py` through `wf6.py`, and the already-fixed `build_mis_wf0_v2.py`) now emits
+> a **plain literal** (`=https://medreich-mis-workbook-builder:8443`, no `$env` anywhere) instead
+> of the expression below -- byte-identical in effect when the bundled n8n sits on `mis-net`
+> (Docker DNS resolves the literal directly), but with no `$env`-permission dependency at all. See
+> `tests/test_mis_n8n_url_config.py`'s module docstring for the live evidence trail. **The 8 live
+> workflow files (v2 WF-0.1/0.2 + WF-1..WF-6) do NOT use the mechanism this document describes.**
+> Only the confirmed-dead legacy v1 `MIS-WF-0.1`/`MIS-WF-0.2` files (superseded by v2, never
+> imported for live use) still carry the `$env` expression below -- disclosed, not a live risk.
+>
+> **Practical consequence for a customer install:** nothing needs configuring for a bundled n8n on
+> `mis-net` (Mode B) -- the literal already resolves correctly. A customer's own, separate n8n
+> (Mode A, not joined to `mis-net`) must hand-edit each of the 8 live workflows' one config/Set
+> node to its real reachable URL (10 edits total) -- this was always the documented fallback below
+> ("Supported alternative"), it is now simply the ONLY mechanism, not a fallback from one that
+> works by default.
+
+## (Historical) Status as originally written: implemented (Phase B2.2)
+
+Phase B2.1 investigated and recommended this change without making it;
 Phase B2.2 applied it, after explicit approval, to all 10 current workflow files (the two
 `OPMIS-*` files remain superseded, 0 hits, untouched).
 

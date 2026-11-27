@@ -11,18 +11,25 @@ Flow for both: upload -> validation (the existing WF-1 / WF-0 validators, nothin
 
 This file only handles HTTP; all execution logic is in pipeline.py. It adds no business logic.
 
-Local use only: binds to 127.0.0.1, has no login, and triggers real runs (real SQL rows, real
-published files). Never expose it on a network.
+Local use only by default: binds to 127.0.0.1, has no login, and triggers real runs (real SQL
+rows, real published files). The bind address is overridable (MIS_UI_HOST/MIS_UI_PORT, 2026-11-27)
+for a customer install that needs it reachable from elsewhere on its own network, but the shipped
+default stays 127.0.0.1 and this app still has NO AUTHENTICATION -- binding it to a non-loopback
+address is a deliberate customer/administrator decision (put it behind their own reverse proxy or
+VPN), never something this file decides on its own.
 
 Supersedes the single-form 'MIS Pipeline Tester' of 2026-11-05 (rollback copy:
 test-output/rollback/ui-dual-mode-20261114T193522/). Start it with:  python app.py
+(serves via waitress, a production WSGI server, not the Flask dev server -- 2026-11-27)
 """
 import io
+import logging
 import os
 import threading
 import time
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timezone
+from logging.handlers import RotatingFileHandler
 
 from flask import Flask, abort, redirect, render_template, request, send_file, url_for
 
@@ -245,6 +252,18 @@ def download(job_id):
     return send_file(res["final_path"], as_attachment=True, download_name=res["output_file"])
 
 
+@app.route("/healthz", methods=["GET"])
+def healthz():
+    """Liveness + real dependency reachability (File Service, Workbook Builder, n8n, SQL Server) --
+    the same checks already run before a submission starts (pipeline.services_check()), exposed here
+    so deploy tooling / a load balancer / the admin can ask without triggering a run. 200 = every
+    dependency reachable; 503 = this process is up but at least one dependency is not (never a crash)."""
+    problems = pipeline.services_check()
+    body = {"status": "ok" if not problems else "degraded", "problems": problems,
+            "time_utc": datetime.now(timezone.utc).isoformat()}
+    return body, (200 if not problems else 503)
+
+
 @app.errorhandler(413)
 def too_large(_e):
     return _home(request.path.rsplit("/", 1)[-1] if request.path.startswith("/validate/") else "direct",
@@ -400,11 +419,30 @@ def gl_classification_retire(override_id):
     return redirect(url_for("gl_classification"))
 
 
+def _configure_logging():
+    """Rotating file log (logs/mis_ui.log, 5 x 5 MB) + stdout -- stdout is already redirected to
+    app_server.log by Start-MIS-Pilot.ps1's WMI launch, so this adds structured, size-bounded history
+    without changing that script. MIS_UI_LOG_DIR overrides where the file lands (default: alongside
+    this file, same convention as results_dir)."""
+    log_dir = os.environ.get("MIS_UI_LOG_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs"))
+    os.makedirs(log_dir, exist_ok=True)
+    file_handler = RotatingFileHandler(os.path.join(log_dir, "mis_ui.log"), maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8")
+    file_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[file_handler, logging.StreamHandler()])
+    logging.getLogger("waitress").setLevel(logging.INFO)
+    return logging.getLogger("mis_ui")
+
+
 if __name__ == "__main__":
+    log = _configure_logging()
     n = pipeline.recover_interrupted()
     if n:
-        print(f"{n} run(s) were in progress when the app last closed; marked INTERRUPTED (not re-run).")
-    url = "http://127.0.0.1:5151/"
+        log.warning("%d run(s) were in progress when the app last closed; marked INTERRUPTED (not re-run).", n)
+
+    host = os.environ.get("MIS_UI_HOST", "127.0.0.1")     # default unchanged: local-only, no auth (see module docstring)
+    port = int(os.environ.get("MIS_UI_PORT", "5151"))
+    open_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    url = f"http://{open_host}:{port}/"
 
     def _open_browser():
         time.sleep(1.2)
@@ -412,4 +450,7 @@ if __name__ == "__main__":
 
     if not os.environ.get("MIS_UI_NO_BROWSER"):          # Start-MIS-Pilot.ps1 -NoBrowser sets this
         threading.Thread(target=_open_browser, daemon=True).start()
-    app.run(host="127.0.0.1", port=5151, debug=False, threaded=True)
+
+    log.info("Starting MIS Finance UI on %s:%s (waitress, production WSGI server)", host, port)
+    from waitress import serve
+    serve(app, host=host, port=port, threads=8)

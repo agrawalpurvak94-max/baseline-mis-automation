@@ -50,15 +50,41 @@ comments are in the file itself):
 
 SQL Server is **not** part of `docker-compose.yml` -- it is the customer's own existing instance,
 and neither MIS Docker service connects to it directly (the Workbook Builder is stateless; the
-File Service only moves files). SQL connectivity is needed by:
+File Service only moves files).
+
+**3.0 First-time database bootstrap (2026-11-27), on a genuinely blank instance:** run
+`sql\bootstrap\Initialize-MisDatabase.ps1` ONCE, by a DBA/administrator holding sysadmin on the
+target instance, before the first migration. It creates the database, the two application logins
+(`mis_dev_app`, `mis_n8n_app` -- the real names this project's code and tooling already use, not
+the earlier unexecuted drafts' `mis_n8n_dev`), the seven layer schemas (`ref/run/stg/calc/out/ctl/
+mis`), and the least-privilege grants (`mis_dev_app`: `db_ddladmin`+`db_datareader`+`db_datawriter`
++ EXECUTE on `mis`, since it is what runs every migration and what the Finance UI/admin tooling
+connect as; `mis_n8n_app`: EXECUTE on `mis` only, no table DML). Passwords are read only from
+`MIS_ADMIN_PASSWORD`/`MIS_DEV_PASSWORD`/`MIS_N8N_PASSWORD` environment variables, never a
+parameter. It is idempotent -- safe to re-run, never alters or adopts a pre-existing foreign
+object. `-OutSecretsFile` writes the resulting `mis_dev_app` connection-details file directly in
+the format `Invoke-MisMigrate.ps1`/the Finance UI expect. Verified end-to-end (2026-11-27) against
+a genuinely blank, disposable SQL Server container (never the shared pilot instance): database
+creation, both logins, all 7 schemas, both grants, a full `Invoke-MisMigrate.ps1 -Mode Apply` of
+every V0001-V0036 + R__01-R__30 file from empty, a second `-Mode Apply` run proving idempotency
+(0 files applied, all already APPLIED), `mis_n8n_app` confirmed denied table SELECT and able to
+EXECUTE a real stored procedure, and the Finance UI's own `pipeline.sql_rows()` confirmed
+connecting through the resulting secrets file as `mis_dev_app`. This supersedes
+`sql\draft\CREATE_MedreichMIS_Dev_empty_database_REVIEW.sql` and `sql\draft\DRAFT_01/02/03_*.sql`
+for provisioning purposes -- those remain in place, unexecuted, as superseded drafts (do not
+delete; do not run them).
+
+SQL connectivity is then needed by:
 - **n8n's own credential store** (a standard n8n "Microsoft SQL Server" or generic ODBC credential,
-  configured inside n8n itself when importing the workflows -- not a file in this repository).
+  configured inside n8n itself when importing the workflows -- not a file in this repository) --
+  use the `mis_n8n_app` login created above.
 - **The Finance UI and admin PowerShell tooling**, which read a connection-details file following
   this project's existing convention (see `sql/tools/MisSqlClient.psm1`'s `New-MisConnection`) --
-  create that file at install time with the customer's real server/database/login, and point the
-  relevant script's `-SecretsFile` parameter at it. **Do not** rely on that script's own default
-  path (`C:\Medreich-MIS-Dev\repo\secrets\...`) on a customer machine -- it is a leftover
-  development-laptop default and will not exist; always pass the real path explicitly.
+  use the `mis_dev_app` connection-details file `Initialize-MisDatabase.ps1` wrote (or create one
+  the same way), and point `MIS_SQL_CONN_FILE` (Finance UI, 2026-11-27) or the relevant script's
+  `-SecretsFile` parameter (`Invoke-MisMigrate.ps1`, 2026-11-27 -- it previously had no such
+  parameter at all) at it. **Do not** rely on either tool's own hard-coded development-laptop
+  default path on a customer machine -- always pass/point at the real path explicitly.
 - Never put SQL credentials in `.env` or any file this guide has you commit.
 - **Only SQL-login authentication (username + password) is implemented anywhere in this codebase**
   (`sql/tools/MisSqlClient.psm1`'s `New-MisConnection` builds a `SqlCredential` from `Login`/
@@ -75,48 +101,38 @@ File Service only moves files). SQL connectivity is needed by:
   own `Database=` line must still match whatever value is configured -- the check now confirms the
   two agree on the *configured* name, not an inability to be anything but one specific dev name.
 
-## 4. Existing n8n connection configuration
+## 4. n8n connection configuration (corrected 2026-11-27 -- supersedes the `$env` mechanism below)
 
-The two MIS services are passive HTTP servers: **n8n calls into them**, they never call n8n. So
-"connecting an existing n8n" means pointing that n8n's HTTP-request nodes at the two services'
-real URLs -- nothing in `docker-compose.yml` needs to know about n8n's existence in this case.
+The two MIS services are passive HTTP servers: **n8n calls into them**, they never call n8n.
 
-**Phase B2.2 (implemented):** every shipped workflow JSON (`n8n/workflows/*.json`)'s one config/Set
-node per workflow (named e.g. `Load WF-1 Config`) now reads both service URLs from the environment,
-with a fallback that preserves the exact prior Docker-DNS literal when nothing is overridden:
+**Current, live-verified mechanism:** every live workflow JSON's one config/Set node per workflow
+(named e.g. `Load WF-1 Config`) carries a **plain literal** service URL -- no `$env` read at all:
 
 ```
-={{ $env.MIS_BUILDER_URL || 'https://medreich-mis-workbook-builder:8443' }}
-={{ $env.MIS_FILE_SERVICE_URL || 'https://medreich-mis-file-service:8443' }}
+=https://medreich-mis-workbook-builder:8443
+=https://medreich-mis-file-service:8443
 ```
 
-- **Mode B (bundled n8n)**: `deploy/docker-compose.yml`'s `n8n` service and `.env.example` already
-  set `MIS_BUILDER_URL`/`MIS_FILE_SERVICE_URL` to these exact same literals, so nothing changes --
-  the fallback is what fires either way.
-- **Mode A (customer's existing n8n)**: set the same two variables in that n8n's **own** environment
-  to its real reachable URL for each service (e.g. the Docker host's LAN address plus the services'
-  published ports `WBB_HOST_PORT`/`FAS_HOST_PORT` from `.env`, or a reverse-proxied hostname) -- no
-  Docker-network join, no `/etc/hosts` hack, no per-node edit required.
+This replaced an earlier `{{ $env.MIS_BUILDER_URL || '<literal>' }}` design (Phase B2.2) that was
+found, by live testing against the project's actual n8n instance (2.29.10), to fail unconditionally:
+n8n's `N8N_BLOCK_ENV_ACCESS_IN_NODE` guard blocks ANY `$env` read inside a node expression --
+including one guarded by `||` -- before the fallback is ever evaluated. See
+`docs/deployment/N8N_URL_CENTRALIZATION.md`'s superseded-notice for the full history.
 
-**Security caveat -- a customer-administrator decision, not something this package does
-automatically:** this mechanism depends on the customer's n8n permitting `$env` access inside node
-expressions. Self-hosted n8n has long supported `{{ $env.VAR }}` in any expression field, but the
-environment variable `N8N_BLOCK_ENV_ACCESS_IN_NODE` can disable it -- `false` (allowed) is the
-common self-hosted default, but a security-hardened install, n8n Cloud, or (per the customer's own
-policy) an n8n 2.x instance may set it to `true`. **This project never sets or recommends setting
-`N8N_BLOCK_ENV_ACCESS_IN_NODE=false`** on a customer's existing n8n -- that remains the customer
-administrator's own call, made against their own security policy, and was not and could not be
-verified against a real customer n8n instance in this work (flag it as a pre-cutover check with the
-customer's IT team).
+- **Mode B (bundled n8n, `--profile with-n8n` -- Medreich's case, no existing n8n of their own)**:
+  nothing to configure. The bundled n8n container joins `mis-net`, the same Docker network as both
+  MIS services, so the literal Docker-DNS hostnames above resolve automatically.
+- **Mode A (a future customer's own, separate n8n, not joined to `mis-net`)**: since there is no
+  `$env` override any more, the **only** mechanism is to hand-edit each of the 8 live workflows'
+  one config/Set node (10 total `value` edits across 8 files -- two per file) to that n8n's real
+  reachable URL for each service (e.g. the Docker host's LAN address plus `WBB_HOST_PORT`/
+  `FAS_HOST_PORT` from `.env`, or a reverse-proxied hostname). This was always the documented
+  fallback; it is now simply the only path, not a fallback from a default that works on its own.
 
-**Supported alternative, if `$env` access is blocked or declined:** because each workflow's URL
-configuration is already isolated to its one Set node, a customer who cannot permit `$env` access
-simply edits that **one node's** two literal values per workflow to their real service URL --
-**10 edits total** (one node x 10 workflows), not a search through every HTTP-request node. This is
-a documented manual-configuration fallback, not a new mechanism to build or maintain. **This
-env-var mechanism is the default/recommended path, conditional on the customer's n8n security
-policy -- it is not claimed to be universally compatible; the per-workflow Set-node edit above is
-the fallback that always works regardless of that policy.**
+**The `MIS_BUILDER_URL`/`MIS_FILE_SERVICE_URL` variables in `.env.example`/`docker-compose.yml`
+are vestigial** -- no shipped workflow reads them any more. Left defined (harmless) because their
+value already matches the bundled n8n's own Docker-DNS address; do not expect setting them to
+affect a customer's own separate n8n.
 
 ## 5. Optional n8n setup
 
@@ -158,8 +174,21 @@ starting it (all optional):
 | `MIS_FAS_BASE_URL`, `MIS_WBB_BASE_URL` | File Service / Workbook Builder URLs as seen from the UI host |
 | `MIS_FAS_KEY_FILE`, `MIS_FAS_CERT_FILE` | File Service API key file and CA certificate |
 | `MIS_N8N_KEY_FILE`, `N8N_BASE_URL` | n8n API key file and base URL |
+| `MIS_SQL_CONN_FILE` | SQL connection-details file (2026-11-27; see below) -- was previously a hardcoded path, now overridable like every other CFG entry |
+| `MIS_UI_HOST`, `MIS_UI_PORT` | Bind address/port (2026-11-27; default unchanged: `127.0.0.1:5151`) -- see §9 before changing the host |
+| `MIS_UI_LOG_DIR` | Where `mis_ui.log` (rotating, 5 x 5 MB) is written (2026-11-27; default: `tools/mis_tester_ui/logs/`) |
 
-The SQL connection comes from `secrets/mis_dev_app.connection.txt` (never committed). Database objects are
+**2026-11-27:** the UI now serves via **waitress** (a production WSGI server), not the Flask
+development server -- `python app.py` / `Run MIS Tester.bat` are unchanged, `waitress` is just
+added to `requirements.txt`. A `/healthz` endpoint reports liveness and real dependency reachability
+(File Service, Workbook Builder, n8n, SQL Server -- the same checks already run before a submission
+starts) as JSON, 200 when every dependency answers, 503 otherwise -- useful for deploy tooling or a
+monitoring probe without triggering a run. Structured logging now also writes to
+`tools/mis_tester_ui/logs/mis_ui.log` (rotating) in addition to the existing stdout redirection
+`Start-MIS-Pilot.ps1` already sets up; no change needed to that script.
+
+The SQL connection comes from `secrets/mis_dev_app.connection.txt` by default, or the file named by
+`MIS_SQL_CONN_FILE` if set (never committed). Database objects are
 created and updated with `sql/migrate/Invoke-MisMigrate.ps1` (**keep the `.sql` files' line endings as
 committed: the migration journal hashes the raw bytes**). The Workbook Builder image is built from
 `services/mis_workbook_builder/Dockerfile.mis`; `deploy/docker-compose.yml` takes the image tags from `WBB_IMAGE` / `FAS_IMAGE` in `.env`, so a customer install

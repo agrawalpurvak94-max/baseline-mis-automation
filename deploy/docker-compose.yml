@@ -106,7 +106,11 @@ services:
   # against a real installation.
   # ---------------------------------------------------------------------------------------------
   n8n:
-    image: ${N8N_IMAGE:-docker.n8n.io/n8nio/n8n:1.70.3}
+    # 2026-11-27: corrected from a stale 1.70.3 default to 2.29.10 -- the version this project's
+    # own n8n workflows were actually built and live-verified against (confirmed via
+    # `docker exec n8n n8n --version` on the real pilot container, and recorded independently in
+    # docs/migration/mis-infrastructure-sizing-assessment.md). 1.70.3 was never tested here.
+    image: ${N8N_IMAGE:-docker.n8n.io/n8nio/n8n:2.29.10}
     container_name: medreich-mis-n8n
     restart: "no"
     profiles: ["with-n8n"]
@@ -116,13 +120,17 @@ services:
       N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
       GENERIC_TIMEZONE: ${N8N_TIMEZONE:-UTC}
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
-      # Phase B2.2: every shipped n8n workflow's own config/Set node now reads these directly via
-      # `{{ $env.MIS_BUILDER_URL || '<docker-dns-default>' }}` -- see
-      # docs/deployment/DEPLOYMENT_GUIDE.md §4 and docs/deployment/N8N_URL_CENTRALIZATION.md.
-      # The defaults below are exactly the prior hard-coded literals, so an unset value changes
-      # nothing for this bundled n8n. A customer's OWN existing n8n (Mode A) sets the same two
-      # variables in ITS OWN environment for the same reason; no compose or workflow-JSON change
-      # is needed on their side.
+      # SUPERSEDED 2026-11-27 (see docs/deployment/DEPLOYMENT_GUIDE.md §4 and
+      # docs/deployment/N8N_URL_CENTRALIZATION.md's own superseded-notice): the Phase B2.2 `$env`
+      # read described below was found to fail on every live n8n instance actually tested (n8n's
+      # own N8N_BLOCK_ENV_ACCESS_IN_NODE guard throws on ANY `$env` access, including inside a
+      # `||` fallback, before the fallback is ever evaluated). The 8 current live workflows
+      # (v2 WF-0.1/0.2 + WF-1..WF-6) now use a PLAIN LITERAL instead -- no `$env` read at all --
+      # so MIS_BUILDER_URL/MIS_FILE_SERVICE_URL below are NOT consumed by any shipped workflow any
+      # more. Left defined (harmless) only because the plain-literal value is identical to this
+      # bundled n8n's own Docker-DNS reachable address on `mis-net`, so nothing needs to change for
+      # Mode B (this bundled n8n); a customer's own, separate n8n (Mode A, not on `mis-net`) must
+      # instead hand-edit each workflow's one config/Set node (10 edits) to its real reachable URL.
       MIS_BUILDER_URL: ${MIS_BUILDER_URL:-https://medreich-mis-workbook-builder:8443}
       MIS_FILE_SERVICE_URL: ${MIS_FILE_SERVICE_URL:-https://medreich-mis-file-service:8443}
     volumes:
