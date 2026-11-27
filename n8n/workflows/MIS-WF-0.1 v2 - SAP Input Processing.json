@@ -64,13 +64,13 @@
             {
               "id": "e6b70611-8fc7-5bde-90b9-786d6a3d6725",
               "name": "file_service_base_url",
-              "value": "={{ $env.MIS_FILE_SERVICE_URL || 'https://medreich-mis-file-service:8443' }}",
+              "value": "=https://medreich-mis-file-service:8443",
               "type": "string"
             },
             {
               "id": "e2010e85-f2b1-5c6e-a31c-757cf4aa25cd",
               "name": "builder_base_url",
-              "value": "={{ $env.MIS_BUILDER_URL || 'https://medreich-mis-workbook-builder:8443' }}",
+              "value": "=https://medreich-mis-workbook-builder:8443",
               "type": "string"
             },
             {

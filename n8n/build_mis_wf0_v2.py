@@ -21,6 +21,13 @@ WF02 = "MIS-WF-0.2 v2 - RAW TB Build, Reconciliation & Release"
 WF01_ID_PLACEHOLDER = "REPLACE_WITH_MIS-WF-0.1-v2_ID"
 PHASE = v1.PHASE
 MANUAL = "Manual Trigger (non-production)"
+# 2026-11-27: literal (no $env) service URLs for the v2 Config nodes only -- v1.FILE_SERVICE_URL/BUILDER_URL read
+# $env.MIS_FILE_SERVICE_URL/MIS_BUILDER_URL, which the shared n8n instance's own default now blocks
+# (NodeOperationError "access to env vars denied", N8N_BLOCK_ENV_ACCESS_IN_NODE). These are the SAME literal
+# fallback values v1's constants already carried (the Docker-DNS names on mis-net), just with the $env lookup
+# dropped -- v1 and its legacy workflows are untouched, so this is scoped to the v2 Config nodes only.
+FILE_SERVICE_URL = "=https://medreich-mis-file-service:8443"
+BUILDER_URL = "=https://medreich-mis-workbook-builder:8443"
 # non-production manual defaults (used ONLY when the manual trigger fired; an orchestrator call must supply every field)
 MANUAL_DEFAULTS = {"period": "2026-08", "mode": "TEST", "data_classification": "REAL_DEV", "submission_label": ""}
 
@@ -92,7 +99,7 @@ def build_wf01():
     P = "String(%s).trim()" % req("period")[4:-3]
     w.setn(C, [("period", req("period"), "string"), ("mode", req("mode"), "string"), ("data_classification", req("data_classification"), "string"),
                ("submission_label", req("submission_label"), "string"),
-               ("file_service_base_url", v1.FILE_SERVICE_URL, "string"), ("builder_base_url", v1.BUILDER_URL, "string"),
+               ("file_service_base_url", FILE_SERVICE_URL, "string"), ("builder_base_url", BUILDER_URL, "string"),
                ("inputs", "={{ [['FBL3N', 'FBL3N'], ['KE5Z', 'KE5Z'], ['RAW_TB', 'RAWTB']].map(x => ({ logical_name: x[0], file_name: 'MIS_' + x[1] + '_' + %s + '.xlsx' })) }}" % P, "array")],
            [220, 100], notes="Run request + configuration (no secrets): the declared period, mode, classification, optional submission label, the MIS service endpoints and the three input file names of the production contract MIS_<KIND>_<YYYY-MM>.xlsx. SQL validates all of it.")
     sp = w.split("Split Input Files", "inputs", [440, 100])
@@ -149,7 +156,7 @@ def build_wf02():
     C = "Load WF-0.2 Config"
     w.setn(C, [("period", req("period"), "string"), ("mode", req("mode"), "string"), ("data_classification", req("data_classification"), "string"),
                ("submission_label", req("submission_label"), "string"),
-               ("file_service_base_url", v1.FILE_SERVICE_URL, "string"), ("builder_base_url", v1.BUILDER_URL, "string")], [220, 100],
+               ("file_service_base_url", FILE_SERVICE_URL, "string"), ("builder_base_url", BUILDER_URL, "string")], [220, 100],
            notes="Run request + configuration (no secrets). WF-0.1 v2 validates the request and the input contract.")
     r1 = w.node("Run WF-0.1", "n8n-nodes-base.executeWorkflow", 1.1, {"workflowId": {"__rl": True, "value": WF01_ID_PLACEHOLDER, "mode": "id"}, "options": {}}, [440, 100],
                 notes="Runs MIS-WF-0.1 v2 for the same request (as the original WF-0.2 ran WF-0.1); returns its result row (run_id, status, proceed, rawtb_file, ...).")
