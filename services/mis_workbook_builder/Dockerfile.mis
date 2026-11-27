@@ -14,7 +14,8 @@
 # same process via `shared_app.create_app()` -- see mis_app.py's isolation-refactor note. This Dockerfile
 # replaces that base with a self-contained `python:3.12.7-slim-bookworm` image: MIS's own Flask app factory
 # (mis_flask_app.py / mis_phase_registry.py) replaces `shared_app`/`ih_service`/`phase_registry`, and only
-# MIS's own 4 Python dependencies (requirements-mis.txt: openpyxl, xlsxwriter, flask, gunicorn) are installed
+# MIS's own 5 Python dependencies (requirements-mis.txt: openpyxl, xlsxwriter, flask, gunicorn,
+# python-calamine -- the Rust reader mis_sap_stream uses for the SAP intake, 2026-11-26) are installed
 # -- `pymssql` is dropped, since no MIS module in this service talks to SQL directly (n8n posts SQL results
 # in; this service is stateless). No MIS business module's logic changed. The actual production cutover
 # (new image tag, rollback preservation of the currently-running container) is a separate, later step.
@@ -40,7 +41,7 @@ RUN pip install --no-cache-dir -r requirements-mis.txt
 ENV MALLOC_ARENA_MAX=2 PORT=8443
 
 COPY mis_flask_app.py mis_phase_registry.py \
-     mis_wf0_raw_tb.py mis_wf1_inputs.py mis_wf4_workbook.py mis_wf5_workbook.py \
+     mis_sap_stream.py mis_wf0_raw_tb.py mis_wf1_inputs.py mis_wf4_workbook.py mis_wf5_workbook.py \
      mis_wf6_finalize.py mis_wf6a_final_workbook.py mis_wf6a_mapping.py \
      mis_wf6a_pl_bs.py mis_wf6a_tb_current_month.py mis_format_profile.py \
      mis_wf5_bs_pl_format.py wf5_report_config.json \

@@ -634,7 +634,10 @@ def test_home_shows_both_modes(client):
 
 
 def test_validate_then_review_shows_errors_and_no_run_button(client):
-    r = client.post("/validate/direct", data={"year": "2026", "month": "7",
+    # the USD rate is supplied so the BUDGET error is the one under test: since 2026-11-26 a missing or locked
+    # USD rate is answered by pipeline.preflight() BEFORE the files are read, and would be the only error here
+    # (tests/test_mis_preflight_order.py covers that path).
+    r = client.post("/validate/direct", data={"year": "2026", "month": "7", "fx_rate": "90",
                                               "raw_tb_file": (io.BytesIO(_raw_tb_bytes()), "July RAW TB.xlsx")},
                     content_type="multipart/form-data")
     assert r.status_code == 302

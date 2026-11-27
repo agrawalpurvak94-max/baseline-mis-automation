@@ -49,6 +49,7 @@ for _p in (os.path.join(REPO, "tools"), os.path.join(REPO, "services", "mis_work
 
 import input_layout        # noqa: E402  (header detection / canonical layout, tools/input_layout.py)
 import mis_wf0_raw_tb      # noqa: E402  (WF-0 intake -- same code as the builder container)
+import mis_sap_stream      # noqa: E402  (the shared streaming SAP reader WF-0's intake uses)
 import mis_wf1_inputs      # noqa: E402  (WF-1 15 structural checks -- same code as the builder container)
 import raw_tb_assembly     # noqa: E402
 import splice_budget_sheet  # noqa: E402
@@ -354,7 +355,12 @@ def _usd_rate_plan(job: dict) -> None:
     """WF-6 Finalize freezes ref.parameter.wf6_pl_usd_current_rate as the run's month's USD rate
     (usp_wf6_prepare_workbook_payload -> usp_wf6_record_usd_rate) and THROWs if that month already has a
     DIFFERENT frozen rate. Found live 2026-11-14 (Test B, April locked at 87, parameter at 93): a re-run of
-    any closed month then fails at the very end with an opaque HTTP 500. Decide the rate here, up front."""
+    any closed month then fails at the very end with an opaque HTTP 500. Decide the rate here, up front.
+
+    Called from preflight() -- BEFORE any uploaded file is parsed (2026-11-26). Idempotent: _finish_validation
+    calls it again for any caller that did not go through preflight(), and a plan already decided is kept."""
+    if job.get("usd_rate_plan") is not None:
+        return
     v, entered = job["validation"], (job.get("fx_rate") or "").strip()
     try:
         frozen, param = frozen_usd_rate(job["period"]), current_usd_rate()
@@ -604,7 +610,55 @@ def _record_input(job: dict, role: str, label: str, original_name: str, b: bytes
     return path
 
 
-def _finish_validation(job: dict) -> dict:
+def preflight(job: dict) -> bool:
+    """Every check that is decided by the SUBMISSION ALONE -- its reporting period and its USD rate -- run BEFORE a
+    single uploaded byte is parsed. Returns True when the submission may go on to its file checks.
+
+    Why this is a separate FIRST step (2026-11-26). The SAP exports are large and checking them takes minutes (a real
+    September FBL3N is 220,495 rows; submission c106382e on 2026-11-25 spent 12 minutes 49 seconds on its three SAP
+    files), while every check in here is a few millisecond-scale SQL lookups. That submission then failed on ONE line
+    -- 'The USD rate for 2026-09 is already locked at 89' -- an answer that did not depend on any uploaded file. A
+    period-scoped problem now stops the submission immediately and the file checks are never started, so Finance is
+    told in about a second instead of thirteen minutes.
+
+    Nothing here is a new rule and nothing here is new code: the USD-rate rule is _usd_rate_plan (unchanged, just
+    called earlier), the one-active-run rule is period_block -> mis.fn_period_run_block (R__19, which _run asks again,
+    fail-closed, as the hard stop before anything is created), and the one-current-report rule is
+    period_current_report over this application's own run records. All three were already asked -- two of them only
+    when the run STARTED, which on a Full MIS submission is after the files have been checked.
+    """
+    v = job["validation"]
+    _usd_rate_plan(job)
+
+    jobs = list_jobs(limit=10_000)
+    cur = period_current_report(job["period"], jobs, exclude=job["job_id"])
+    if cur:
+        v["errors"].append(
+            f"A report for {job['period']} already exists (submission {cur['job_id'][:8]}, {cur['created_utc'][:10]}). "
+            f"To produce a corrected one, first delete or supersede that run in Recent submissions (a reason is "
+            f"required), then submit again. Nothing is deleted - the earlier run stays on record.")
+    else:
+        for other in jobs:
+            if other["job_id"] != job["job_id"] and other["period"] == job["period"] and other["state"] == "running":
+                v["errors"].append(f"Another run for {job['period']} is already in progress (submission "
+                                   f"{other['job_id'][:8]}). Only one run per reporting period can be active.")
+                break
+    blocked = period_block(job["period"])          # the SAME call _run makes
+    if blocked is SQL_UNREACHABLE_BLOCK:
+        # not an answer, so it must not refuse a submission on its own: the file checks go ahead, and _run asks
+        # again and fails closed before anything is created.
+        v["warnings"].append("SQL Server could not be asked whether another run for this reporting period exists. "
+                             "It is asked again when the run starts, and the run is refused if it still cannot answer.")
+    elif blocked:
+        v["errors"].append(blocked)
+
+    if v["errors"]:
+        v["info"].append("The uploaded files were NOT checked: this has to be put right first. Nothing was started.")
+        return False
+    return True
+
+
+def _finish_validation(job: dict, files_checked: bool = True) -> dict:
     v = job["validation"]
     job["fingerprint"] = sha256("|".join([job["mode"], job["period"]] + sorted(i["sha256"] for i in job["inputs"])).encode())
     if not v["errors"]:
@@ -620,11 +674,16 @@ def _finish_validation(job: dict) -> dict:
     job["state"] = "ready" if ok else "invalid"
     job["stages"]["received"].update(state="done", detail=f"{len(job['inputs'])} file(s) received and hashed (SHA-256).",
                                      finished_utc=utcnow())
-    job["stages"]["validation"].update(state="done" if ok else "failed", finished_utc=utcnow(),
-                                       detail="All checks passed." if ok else f"{len(v['errors'])} problem(s) to fix.")
+    job["stages"]["validation"].update(
+        state="done" if ok else "failed", finished_utc=utcnow(),
+        detail="All checks passed." if ok else
+        (f"{len(v['errors'])} problem(s) to fix." if files_checked else
+         f"{len(v['errors'])} problem(s) to fix before the files are checked."))
     if not ok:
-        job["error"] = {"phase": "validation", "message": "The uploaded files did not pass input validation. "
-                        "Nothing was started.", "detail": ""}
+        job["error"] = {"phase": "validation", "message":
+                        ("The uploaded files did not pass input validation. Nothing was started." if files_checked else
+                         "This submission cannot be run for this reporting period, so the uploaded files were not "
+                         "checked at all. Nothing was started."), "detail": ""}
     save_job(job)
     return job
 
@@ -713,7 +772,12 @@ def validate_direct(job: dict, raw: tuple[str, bytes | None], budget: tuple[str,
     if errors:
         return _finish_validation(job)
 
+    # stored and hashed first, so the submission's record lists what was uploaded even if it is refused below
     raw_path = _record_input(job, "raw_tb", "RAW TB", raw_name, raw_b)
+    bud_path = _record_input(job, "budget", "Budget", bud_name, bud_b) if have_budget else None
+    if not preflight(job):                     # period + USD rate, before a single cell is read
+        return _finish_validation(job, files_checked=False)
+
     names = _sheetnames(raw_b)
     data_sheets = [s for s in names if s != BUDGET_SHEET]
     if len(data_sheets) != 1:
@@ -737,7 +801,6 @@ def validate_direct(job: dict, raw: tuple[str, bytes | None], budget: tuple[str,
 
     combined_path = os.path.join(job_dir(job["job_id"]), "prepared_raw_tb.xlsx")
     if have_budget:
-        bud_path = _record_input(job, "budget", "Budget", bud_name, bud_b)
         src = _budget_source_sheet(_sheetnames(bud_b), "Budget", errors)
         if src is None:
             return _finish_validation(job)
@@ -836,15 +899,23 @@ def validate_fullsap(job: dict, fbl3n, ke5z, sap_tb, budget) -> dict:
     if errors:
         return _finish_validation(job)
 
+    # Every uploaded file is stored and hashed FIRST, so the submission's own record lists all four of them even
+    # when it is refused below without any of them being read.
+    paths = {role: _record_input(job, role, label, name, b)
+             for (role, _kind, label), (name, b) in zip(SAP_KINDS, (fbl3n, ke5z, sap_tb))}
+    bud_path = _record_input(job, "budget", "Budget", budget[0], budget[1])
+    # BEFORE the FBL3N / KE5Z / SAP TB checks: they take minutes on a real cumulative export, and none of their
+    # work can change the answers below (2026-11-26 -- see preflight()).
+    if not preflight(job):
+        return _finish_validation(job, files_checked=False)
+
     try:
         aliases = sap_header_aliases()
     except Exception:  # noqa: BLE001
         errors.append("WF-0's column definitions could not be loaded (SQL Server not reachable), so the SAP files "
                       "cannot be checked. Nothing was started; try again once the MIS services are running.")
         return _finish_validation(job)
-    paths = {}
     for (role, kind_name, label), (name, b) in zip(SAP_KINDS, (fbl3n, ke5z, sap_tb)):
-        paths[role] = _record_input(job, role, label, name, b)
         canonical = _canonical(kind_name, job["period"])
         source = {"fbl3n": "FBL3N", "ke5z": "KE5Z", "raw-tb": "RAW_TB"}[role]
         try:
@@ -876,16 +947,25 @@ def validate_fullsap(job: dict, fbl3n, ke5z, sap_tb, budget) -> dict:
             except input_layout.LayoutError as e:
                 errors.extend(e.problems)
                 continue
-        try:
-            res = mis_wf0_raw_tb.intake(role, b, file_name=canonical)
-            v["info"].append(f"{label}: {res['rows_in_file']} rows on worksheet '{res['sheet_name']}' "
-                             f"(identified as {kind_name}).")
-        except mis_wf0_raw_tb.IntakeError as e:
-            msg = str(e)
-            if msg.startswith("WRONG_FILE_KIND"):
-                msg = f"this does not look like a {kind_name} export ({msg.split(':', 1)[1].strip()})"
-            errors.append(f"{label}: {msg}")
+        # WF-0's own intake rules, applied to the matrix analyse_sap has ALREADY read, instead of re-opening the
+        # file and building the staging payload only to discard it (2026-11-26). The pre-check wants three facts --
+        # row count, worksheet name, "is this really a <kind>" -- and mis_sap_stream.probe computes exactly those
+        # from the same rules (mis_wf0_raw_tb.KIND, same key header, same scan_rows, same trailing-cell trimming).
+        # Measured on the real September FBL3N: 84.3 s -> 0.4 s, and 36.0 MB of JSON no longer built at all. The
+        # authoritative intake still runs, unchanged, inside WF-0.1 where its payload is actually used.
+        k = mis_wf0_raw_tb.KIND[role]
+        pr = mis_sap_stream.probe(matrix, k["key"], k["scan_rows"], mis_wf0_raw_tb._intake_norm,
+                                  skip_rows=rep["drop_leading_rows"])
+        if not pr["kind_ok"]:
+            errors.append(f"{label}: this does not look like a {kind_name} export (no {k['key']!r} header in the "
+                          f"first {k['scan_rows']} row(s)).")
             continue
+        if pr["max_cells"] > mis_wf0_raw_tb.MAX_COLS:
+            errors.append(f"{label}: a row has {pr['max_cells']} populated columns; at most "
+                          f"{mis_wf0_raw_tb.MAX_COLS} are supported.")
+            continue
+        v["info"].append(f"{label}: {pr['rows_in_file']} rows on worksheet '{rep['sheet']}' "
+                         f"(identified as {kind_name}).")
         existing = os.path.join(CFG["input_dir"], canonical)
         if os.path.exists(existing):
             with open(existing, "rb") as f:
@@ -900,7 +980,6 @@ def validate_fullsap(job: dict, fbl3n, ke5z, sap_tb, budget) -> dict:
     if errors:
         return _finish_validation(job)
 
-    bud_path = _record_input(job, "budget", "Budget", budget[0], budget[1])
     src = _budget_source_sheet(_sheetnames(budget[1]), "Budget", errors)
     if src is None:
         return _finish_validation(job)
@@ -960,13 +1039,21 @@ def can_start(job: dict, acknowledged: bool) -> str | None:
     return None
 
 
+SQL_UNREACHABLE_BLOCK = ("SQL Server could not be asked whether another run for this reporting period exists, "
+                         "so nothing was started.")
+
+
 def period_block(period: str) -> str | None:
     """The database's own answer to 'may a run for this reporting period start now?' (mis.fn_period_run_block, R__19): None = yes, else a
-    message for the Finance user. FAILS CLOSED: if SQL cannot be asked, the run does not start."""
+    message for the Finance user. FAILS CLOSED: if SQL cannot be asked, the run does not start.
+
+    The unreachable case returns the SQL_UNREACHABLE_BLOCK constant itself, so preflight() can tell 'the database says this
+    period is blocked' (an answer, and a reason to refuse a submission before its files are read) apart from 'the database
+    could not be asked' (not an answer: the file checks still run, and _run asks again and fails closed)."""
     try:
         rows = sql_rows("SELECT mis.fn_period_run_block(?, NULL) AS b", (period,))
     except Exception:  # noqa: BLE001
-        return "SQL Server could not be asked whether another run for this reporting period exists, so nothing was started."
+        return SQL_UNREACHABLE_BLOCK
     msg = (rows[0]["b"] if rows else None)
     return None if not msg else msg.split(": ", 1)[-1]
 

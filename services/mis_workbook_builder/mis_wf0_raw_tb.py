@@ -20,6 +20,15 @@ import re
 import openpyxl
 import xlsxwriter
 
+# The streaming SAP reader (mis_sap_stream -> python-calamine) is the fast path for intake(); openpyxl stays the
+# fallback. The import is GUARDED on purpose: this module is what the Workbook Builder image boots on, and the
+# project has been bitten before by a new module or dependency missing from Dockerfile.mis (the builder then does
+# not start at all). Without calamine present, intake() still works -- just at openpyxl speed.
+try:
+    import mis_sap_stream
+except ImportError:                                  # pragma: no cover - exercised by the image, not the suite
+    mis_sap_stream = None
+
 PHASE = "mis_wf0_raw_tb"
 UNIT_ORDER = ["1410", "1120", "1130", "1150", "1460", "1700", "1715", "1799", "1000", "1010", "1900", "1910", "1170", "1180", "1510"]
 TEMPL = {"B": '=IF($D{r}<2999999,"BS","PL")', "K": "=+G{r}+H{r}-I{r}", "M": "=J{r}-K{r}", "AC": '=IF($B{r}="BS",0,(SUM($N{r}:$AB{r})-$K{r}))'}  # config/project-config.json regenerate_formulas
@@ -71,6 +80,60 @@ def _cell_text(v):
     return s
 
 
+def _intake_norm(v):
+    return re.sub(r"\s+", " ", str(v or "")).strip().lower()
+
+
+def _read_rows_openpyxl(data, max_row=None):
+    """The ORIGINAL reader, kept as the fallback for any file the streaming reader declines.
+
+    `max_row` bounds the walk at the sheet's real last row of content (mis_sap_stream.content_bound). Every row
+    past it is one openpyxl would have returned blank and the trailing-blank trim below would have dropped, so
+    the result is identical -- it just stops walking a 1,048,334-row <dimension> over a 520-row trial balance.
+    """
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as e:                           # not an xlsx
+        raise IntakeError("not a readable .xlsx workbook: %s" % str(e)[:200])
+    if len(wb.worksheets) != 1:
+        raise IntakeError("an input file must contain exactly one worksheet, found %d: %s" % (len(wb.worksheets), wb.sheetnames))
+    ws = wb.worksheets[0]
+    rows = []
+    for r in ws.iter_rows(values_only=True, max_row=max_row):
+        cells = [_cell_text(v) for v in r]
+        while cells and cells[-1] in (None, ""):
+            cells.pop()
+        if len(cells) > MAX_COLS:
+            raise IntakeError("row %d has %d populated columns; at most %d are supported" % (len(rows) + 1, len(cells), MAX_COLS))
+        rows.append(cells)
+    while rows and not rows[-1]:
+        rows.pop()
+    return ws.title, rows
+
+
+def _read_rows(data):
+    """-> (sheet title, text rows). calamine (Rust) first, openpyxl unchanged as the fallback.
+
+    PERFORMANCE (2026-11-26): openpyxl is the slowest step in the whole Full MIS path -- measured 84.3 s on the real
+    September FBL3N (220,495 rows), against 13.6 s for the same file, same rows, same text, through mis_sap_stream.
+    A file calamine cannot open (CalamineError) still goes through openpyxl, so a file that used to be accepted can
+    never be newly refused; it is only ever read faster. The two readers are pinned to identical output by
+    tests/test_mis_sap_stream.py on every real export in the repository.
+    """
+    if mis_sap_stream is None:
+        return _read_rows_openpyxl(data)
+    try:
+        title, names, rows = mis_sap_stream.read_text_rows(data, _cell_text, MAX_COLS)
+    except (mis_sap_stream.CalamineError, mis_sap_stream.UnreadableErrorCells,
+            mis_sap_stream.OutsideDeclaredDimension):
+        return _read_rows_openpyxl(data, max_row=mis_sap_stream.content_bound(data))
+    except ValueError as e:                          # the >MAX_COLS refusal, raised with the wording below
+        raise IntakeError(str(e))
+    if len(names) != 1:
+        raise IntakeError("an input file must contain exactly one worksheet, found %d: %s" % (len(names), names))
+    return title, rows
+
+
 def intake(kind, data, file_name=None, batch_size=1000):
     if kind not in KIND:
         raise IntakeError("unknown intake kind %r (valid: %s)" % (kind, ", ".join(KIND)))
@@ -82,33 +145,18 @@ def intake(kind, data, file_name=None, batch_size=1000):
             raise IntakeError("file name %r does not follow MIS_%s_<YYYY-MM>.xlsx" % (file_name, KIND[kind]["name"]))
     if not (1 <= int(batch_size) <= 5000):
         raise IntakeError("batch_size must be 1..5000")
-    try:
-        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except Exception as e:                           # not an xlsx
-        raise IntakeError("not a readable .xlsx workbook: %s" % str(e)[:200])
-    if len(wb.worksheets) != 1:
-        raise IntakeError("an input file must contain exactly one worksheet, found %d: %s" % (len(wb.worksheets), wb.sheetnames))
-    ws = wb.worksheets[0]
-    rows = []
-    for r in ws.iter_rows(values_only=True):
-        cells = [_cell_text(v) for v in r]
-        while cells and cells[-1] in (None, ""):
-            cells.pop()
-        if len(cells) > MAX_COLS:
-            raise IntakeError("row %d has %d populated columns; at most %d are supported" % (len(rows) + 1, len(cells), MAX_COLS))
-        rows.append(cells)
-    while rows and not rows[-1]:
-        rows.pop()
+    sheet_name, rows = _read_rows(data)
     if not rows:
         raise IntakeError("the worksheet is empty")
+    # the file-kind test and the batching are the ORIGINAL expressions, kept here and not delegated: mis_sap_stream
+    # is the optional fast READER, and intake() must not stop working when the image does not carry it.
     key = KIND[kind]["key"]
-    norm = lambda v: re.sub(r"\s+", " ", str(v or "")).strip().lower()
-    if not any(key in [norm(c) for c in rows[i]] for i in range(min(KIND[kind]["scan_rows"], len(rows)))):
+    if not any(key in [_intake_norm(c) for c in rows[i]] for i in range(min(KIND[kind]["scan_rows"], len(rows)))):
         raise IntakeError("WRONG_FILE_KIND: no %r header in the first %d row(s) - this is not a %s file" % (key, KIND[kind]["scan_rows"], KIND[kind]["name"]))
     staged = [{"row": i + 1, "cells": c} for i, c in enumerate(rows)]
     bs = int(batch_size)
     batches = [{"batch_no": n + 1, "rows_json": json.dumps(staged[k:k + bs], separators=(",", ":"))} for n, k in enumerate(range(0, len(staged), bs))]
-    return {"phase": PHASE, "kind": kind, "file_name": file_name, "sheet_name": ws.title, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
+    return {"phase": PHASE, "kind": kind, "file_name": file_name, "sheet_name": sheet_name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
             "rows_in_file": len(rows), "batch_count": len(batches), "batches": batches}
 
 

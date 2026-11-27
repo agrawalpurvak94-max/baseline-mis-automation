@@ -156,8 +156,11 @@ nodes.append(node(
         # builder). 127.0.0.1:1844x is the HOST-mapped port for testing from outside Docker only;
         # from inside the n8n container it resolves to n8n itself, and the credential blocks it
         # anyway ("Domain not allowed", found by the 2026-10-26 live run).
-        ("file_service_base_url", "={{ $env.MIS_FILE_SERVICE_URL || 'https://medreich-mis-file-service:8443' }}", "string"),
-        ("builder_base_url", "={{ $env.MIS_BUILDER_URL || 'https://medreich-mis-workbook-builder:8443' }}", "string"),
+        # 2026-11-27: plain literal, no $env -- the shared n8n instance's N8N_BLOCK_ENV_ACCESS_IN_NODE
+        # guard (default-on) throws on ANY $env read, including one guarded by ||, before the fallback
+        # is ever reached (see n8n/build_mis_wf0_v2.py's own note; same fix as the v2 WF-0 Config nodes).
+        ("file_service_base_url", "=https://medreich-mis-file-service:8443", "string"),
+        ("builder_base_url", "=https://medreich-mis-workbook-builder:8443", "string"),
     ]),
     pos=(-400, 130), type_version=3.4,
 ))

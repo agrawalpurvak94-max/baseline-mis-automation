@@ -39,7 +39,9 @@ import io
 import re
 
 import openpyxl
-from python_calamine import CalamineWorkbook, CalamineError
+
+import mis_sap_stream as sap_stream
+from mis_sap_stream import CalamineError
 
 import mis_wf1_inputs as wf1
 import raw_tb_assembly as asm
@@ -131,50 +133,18 @@ def gl_value(v) -> int | None:
 
 
 def _open_calamine(b: bytes, sheet: str | None):
-    """-> (title, sheet_names, rows_list, closer). Rows are position-indexed and padded to the sheet's
-    real width, exactly like openpyxl's own values_only row iteration with min_row=1 -- verified
+    """-> (title, sheet_names, row iterator, closer). Rows are position-indexed and padded to MAX_COLS,
+    exactly like openpyxl's own values_only row iteration with min_row=1, max_col=MAX_COLS -- verified
     cell-by-cell against openpyxl (2026-11-25) on 10 real FBL3N/KE5Z exports (April-August, 0 to 183,057
-    rows each) plus the owner-supplied RAW TB, 0 value or type differences. A truly blank cell comes back
-    as '' from calamine (openpyxl gives None); normalised to None here so every existing caller -- which
-    treats blank by `_blank()` (None or whitespace-only string) in most places, but filters strictly on
-    `is not None` in sap_copy()/canonical_rows() -- sees IDENTICAL matrices regardless of which engine
-    produced them.
+    rows each) plus the owner-supplied RAW TB, 0 value or type differences.
 
-    calamine's own iter_rows() is NOT anchored at column A: it silently trims to the sheet's actual used
-    COLUMN range (ws.start[1]), while it already auto-pads leading/internal blank ROWS to true row
-    position on its own. Found 2026-11-25 by a real test failure: the canonical RAW TB copy never uses
-    column A (the contract starts at B), so every column came back shifted left by one. An earlier,
-    wrong version of this fix also re-padded the ROW axis from ws.start[0] -- that DOUBLE-padded rows
-    (iter_rows() already includes them), shifting every row down by the row offset instead. Verified by
-    reproducing the exact failing canonical-copy self-check cell by cell before and after this fix."""
-    wb = CalamineWorkbook.from_filelike(io.BytesIO(b))
-    names = list(wb.sheet_names)
-    ws = wb.get_sheet_by_name(sheet) if sheet else wb.get_sheet_by_index(0)
-    col_offset = ws.start[1] if ws.height else 0
-
-    def cellval(v):
-        if v == "":
-            return None
-        # calamine always returns a numeric cell as Python float, never int, regardless of whether the
-        # cell's own stored text had a decimal point (openpyxl preserves that distinction). A whole-
-        # number float is coerced to int here to match openpyxl's result for the overwhelmingly common
-        # case (every real file in this project -- SAP's own exports and this project's own converter --
-        # writes a bare integer with no decimal point for a GL/plant/document-number cell). Found
-        # 2026-11-25 via a real test failure: mis_wf1_inputs.py stringifies a cell verbatim (str(v)), so
-        # 1410 vs 1410.0 is a real, not cosmetic, difference downstream. Never changes the NUMERIC value,
-        # only whether Python calls it int or float -- a financial amount's value is unaffected either way.
-        if isinstance(v, float) and v.is_integer():
-            return int(v)
-        return v
-
-    def rows():
-        for row in ws.iter_rows():
-            padded = [None] * col_offset + [cellval(v) for v in row]
-            padded = padded[:MAX_COLS]
-            if len(padded) < MAX_COLS:               # openpyxl's max_col=MAX_COLS always pads to this width;
-                padded += [None] * (MAX_COLS - len(padded))  # calamine does not -- found 2026-11-25 via a real
-            yield padded                              # test failure (a narrower-than-MAX_COLS sheet silently
-    return ws.name, names, rows(), (lambda: None)      # produced shorter rows, shifting any column slice past it)
+    The reader and its value normalisation (calamine's blank '' -> None, whole-float -> int, and the
+    leading-column padding its iter_rows() needs, each with the real test failure that found it) MOVED to
+    services/mis_workbook_builder/mis_sap_stream.py on 2026-11-26, so WF-0's own intake and this module
+    share ONE definition of how a calamine cell becomes the value openpyxl would have given. Behaviour
+    here is unchanged; mis_sap_stream.open_sheet carries the full reasoning."""
+    title, names, rows = sap_stream.open_sheet(b, sheet, width=MAX_COLS)
+    return title, names, rows, (lambda: None)
 
 
 def _open_openpyxl(b: bytes, sheet: str | None, max_rows: int):
@@ -199,7 +169,7 @@ def read_matrix(b: bytes, sheet: str | None = None, max_rows: int = MAX_ROWS) ->
     openpyxl could read is never newly refused; it is only ever read faster."""
     try:
         title, names, row_iter, closer = _open_calamine(b, sheet)
-    except CalamineError:
+    except (CalamineError, sap_stream.UnreadableErrorCells):
         title, names, row_iter, closer = _open_openpyxl(b, sheet, max_rows)
     try:
         m, blank_run, truncated = [], 0, False
@@ -497,6 +467,12 @@ def sap_copy(b: bytes, rep: dict, matrix: list[list] | None = None) -> tuple[byt
         out = asm._xlsx_bytes(title, cells)
     except asm.AssemblyError as e:
         raise LayoutError([f"{title}: {e}"]) from e
+
+    # MEASURED 2026-11-26, recorded so it is not re-attempted blind: doing this self-check row by row off a
+    # streaming re-read, instead of building a second full matrix, was tried and REVERTED. It produced the
+    # identical output bytes and metadata but the same 2,038 MB peak Python heap and the same time, because the
+    # peak is not the read-back -- it is the 2,760,501-entry cell dict above plus the row strings and the joined
+    # sheet XML inside asm._xlsx_bytes. That is where the next round of work on this function belongs.
     back, _, _ = read_matrix(out)
     if any(_cell(back, r, c) != v for (r, c), v in cells.items()):
         raise LayoutError(["internal self-check failed on the WF-0 copy; it was NOT used"])

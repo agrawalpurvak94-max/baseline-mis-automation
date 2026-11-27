@@ -203,8 +203,11 @@ nodes.append(node(
         ("wf4_output_file_name", "={{ String($json.wf4_output_file_name ?? 'MIS_WF4OUTPUT_2026-07.xlsx').trim() }}", "string"),
         ("raw_tb_source_sheet", "={{ String($json.raw_tb_source_sheet ?? 'RAW TB').trim() }}", "string"),
         ("require_budget", "={{ String($json.require_budget ?? '1').trim() }}", "string"),
-        ("file_service_base_url", "={{ $env.MIS_FILE_SERVICE_URL || 'https://medreich-mis-file-service:8443' }}", "string"),
-        ("builder_base_url", "={{ $env.MIS_BUILDER_URL || 'https://medreich-mis-workbook-builder:8443' }}", "string"),
+        # 2026-11-27: plain literal, no $env -- the shared n8n instance's N8N_BLOCK_ENV_ACCESS_IN_NODE
+        # guard (default-on) throws on ANY $env read, including one guarded by ||, before the fallback
+        # is ever reached (see n8n/build_mis_wf0_v2.py's own note; same fix as the v2 WF-0 Config nodes).
+        ("file_service_base_url", "=https://medreich-mis-file-service:8443", "string"),
+        ("builder_base_url", "=https://medreich-mis-workbook-builder:8443", "string"),
     ]),
     pos=(-620, 120), type_version=3.4,
 ))
