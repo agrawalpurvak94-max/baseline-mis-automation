@@ -214,6 +214,14 @@
       "future_production_source": "Finance, on the Manual Entries tab",
       "status": "Finance input (optional, blank = 0)"
     },
+    "adj_pl_ooi_other_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Other Operational Income",
+      "source": "Finance, Manual Entries section E (client feedback 2026-11-28)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line, on top of the existing EPCG / asset-sale reclasses (adj_ay13_lakh, adj_ay22_lakh); negative reduces it. Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
     "adj_pl_ooi_rmpm_lakh": {
       "value": 0.0,
       "label": "PL INR adjustment - Other Operational Income RM & PM",
@@ -569,6 +577,10 @@
           {
             "hardcode": "adj_ay22_lakh",
             "op": "subtract"
+          },
+          {
+            "hardcode": "adj_pl_ooi_other_lakh",
+            "op": "add"
           }
         ],
         "note": "D-082: client PL INR!AT15 = '-SUMIF(...)/100000-AY13-AZ23' (AZ23=+AY22). AY13 is a two-sided reclass (Dr Other Income / Cr Depreciation, both 31.63) - the Depreciation side was already applied (depreciation.adjustments); this is the missing Other-Operational-Income side. AY22 mirrors the AY27 pattern (subtract here, add on other_non_op_income); currently 0."

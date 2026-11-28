@@ -44,6 +44,7 @@ PL_ADJ_KEYS = frozenset({
     "adj_pl_ooi_rd_lakh",
     "adj_pl_ooi_toll_lakh",
     "adj_pl_ooi_export_lakh",
+    "adj_pl_ooi_other_lakh",
     "adj_pl_ooi_rmpm_lakh",
     "adj_pl_mfg_energy_lakh",
     "adj_pl_mfg_facility_lakh",

@@ -38,7 +38,7 @@ CFG_PATH = SB / "wf4_report_config.json"
 
 # the expected rows, written out (PL INR row order); a change to the rule must change this list on purpose
 EXPECTED = [
-    (6, "direct_sales_inr"), (7, "direct_sales_usd"), (12, "ooi_rd"), (13, "ooi_toll"), (14, "ooi_export"), (16, "ooi_rmpm"),
+    (6, "direct_sales_inr"), (7, "direct_sales_usd"), (12, "ooi_rd"), (13, "ooi_toll"), (14, "ooi_export"), (15, "ooi_other"), (16, "ooi_rmpm"),
     (31, "mfg_manpower"), (32, "mfg_energy"), (33, "mfg_facility"), (35, "mfg_consumables"), (36, "mfg_admin"), (37, "mfg_conversion"),
     (42, "sga_manpower"), (43, "sga_communication"), (44, "sga_utilities"), (45, "sga_legal"), (46, "sga_admin"), (47, "sga_travelling"),
     (48, "sga_sales_promo"),
@@ -50,14 +50,17 @@ LINES = {l["key"]: l for l in CFG["pl_inr"]["lines"]}
 
 # V0036 (2026-11-26) seeded the original 20; V0037 (2026-11-28, client feedback) added these 6 more. Both lists are
 # in PL INR row order, same convention as EXPECTED itself; EXPECTED_KEYS == V0036_KEYS + V0037_KEYS re-sorted by row.
+# V0038 (2026-11-28, client feedback): ooi_other (PL INR row 15) -- one more, on top of its EPCG / asset-sale reclasses.
 _V0037_ROWS = {"mfg_manpower", "mfg_admin", "sga_manpower", "sga_sales_promo", "other_non_op_income", "extraordinary_expenses"}
-V0036_KEYS = [f"adj_pl_{k}_lakh" for _, k in EXPECTED if k not in _V0037_ROWS]
+_V0038_ROWS = {"ooi_other"}
+V0036_KEYS = [f"adj_pl_{k}_lakh" for _, k in EXPECTED if k not in _V0037_ROWS | _V0038_ROWS]
 V0037_KEYS = [f"adj_pl_{k}_lakh" for _, k in EXPECTED if k in _V0037_ROWS]
+V0038_KEYS = [f"adj_pl_{k}_lakh" for _, k in EXPECTED if k in _V0038_ROWS]
 
 # Client feedback (2026-11-28): these 6 lines already carried a different, shared manual adjustment (manpower
 # reclass, asset-sale reclass, Sales Promotion IC netting, other-income GL adjustment) before this change -- the
 # client explicitly asked for a SECOND, dedicated section-E override on top of that existing one, not a replacement.
-ALSO_HAS_OTHER_INPUT = {"mfg_manpower", "mfg_admin", "sga_manpower", "sga_sales_promo", "other_non_op_income", "extraordinary_expenses"}
+ALSO_HAS_OTHER_INPUT = {"mfg_manpower", "mfg_admin", "sga_manpower", "sga_sales_promo", "other_non_op_income", "extraordinary_expenses", "ooi_other"}
 
 
 def _is_adj(a):
@@ -139,7 +142,7 @@ class TestWhichRowsGetAnInput:
                 # client feedback (2026-11-28): these DO keep their pre-existing hardcode adjustment, on purpose
                 assert other_hardcodes
         # the lines that already had an input and were NOT also given a section-E override keep exactly their old adjustment list
-        for k in ("cogs_direct", "mfg_lab", "sga_forwarding", "sga_rd_expenses", "ooi_other", "depreciation"):
+        for k in ("cogs_direct", "mfg_lab", "sga_forwarding", "sga_rd_expenses", "depreciation"):
             assert not any(_is_adj(a) for a in LINES[k]["adjustments"])
 
     def test_the_section_is_last_each_row_appears_once_in_order_with_address_and_feeds(self):
@@ -335,13 +338,39 @@ class TestMigrationOnlyAdds:
         assert "ESCAPE N'\\'" in rb
 
 
+class TestMigrationV0038OnlyAdds:
+    """V0038 (2026-11-28, client feedback): PL INR row 15 'Other Operational Income' gets its own section-E input (on top of its reclasses)."""
+    MIG = REPO / "sql" / "migrations" / "V0038__mis_pl_inr_line_adjustments_round3.sql"
+
+    def test_v0038_is_the_next_number_crlf_and_purely_additive(self):
+        names = sorted(p.name for p in (REPO / "sql" / "migrations").glob("V*.sql"))
+        assert [n for n in names if n.startswith("V0038")] == [self.MIG.name] and names[-1] == self.MIG.name
+        raw = self.MIG.read_bytes()
+        assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+        code = "\n".join(l for l in raw.decode("utf-8").splitlines() if not l.lstrip().startswith("--"))
+        for bad in ("DROP ", "ALTER ", "UPDATE ", "DELETE ", "TRUNCATE ", "CREATE OR ALTER", "EXEC "):
+            assert bad not in code.upper(), bad
+        assert set(re.findall(r"INSERT (\S+)", code)) == {"ref.parameter"}   # no new prefix row -- V0036's already covers it
+
+    def test_it_seeds_exactly_its_own_1_key_as_zero_default(self):
+        code = self.MIG.read_text(encoding="utf-8")
+        assert re.findall(r"\('wf4_(adj_pl_[a-z_0-9]+_lakh)', N'0'", code) == V0038_KEYS == ["adj_pl_ooi_other_lakh"]
+
+    def test_a_rollback_script_exists_and_only_removes_what_v0038_added(self):
+        rb = (REPO / "sql" / "rollback" / "V0038_rollback.sql").read_text(encoding="utf-8")
+        deletes = [l for l in rb.splitlines() if l.startswith("DELETE")]
+        assert len(deletes) == 1 and "ref.parameter" in deletes[0] and "wf4_adj_pl_ooi_other_lakh" in deletes[0]
+        assert "manual_entry_key_prefix" not in rb
+
+
 class TestMigrationV0037OnlyAdds:
     """V0037 (2026-11-28, client feedback): 6 more section-E lines, same mechanism as V0036 -- no new key-prefix row needed."""
     MIG = REPO / "sql" / "migrations" / "V0037__mis_pl_inr_line_adjustments_round2.sql"
 
     def test_v0037_is_the_next_number_crlf_and_purely_additive(self):
         names = sorted(p.name for p in (REPO / "sql" / "migrations").glob("V*.sql"))
-        assert [n for n in names if n.startswith("V0037")] == [self.MIG.name] and names[-1] == self.MIG.name
+        assert [n for n in names if n.startswith("V0037")] == [self.MIG.name]
+        assert names[names.index(self.MIG.name) + 1].startswith("V0038")   # V0038 (2026-11-28) directly follows it
         raw = self.MIG.read_bytes()
         assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
         code = "\n".join(l for l in raw.decode("utf-8").splitlines() if not l.lstrip().startswith("--"))

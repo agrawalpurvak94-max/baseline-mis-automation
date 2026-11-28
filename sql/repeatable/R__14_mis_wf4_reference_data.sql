@@ -131,6 +131,7 @@ INSERT ref.wf4_pl_inr_adjustment (line_key, seq, hardcode_key, ref_line_key, op)
  (N'ooi_export', 0, N'adj_pl_ooi_export_lakh', NULL, N'add'),
  (N'ooi_other', 0, N'adj_ay13_lakh', NULL, N'subtract'),
  (N'ooi_other', 1, N'adj_ay22_lakh', NULL, N'subtract'),
+ (N'ooi_other', 2, N'adj_pl_ooi_other_lakh', NULL, N'add'),
  (N'ooi_rmpm', 0, N'adj_pl_ooi_rmpm_lakh', NULL, N'add'),
  (N'cogs_direct', 0, N'reclass_cogs_direct_lakh', NULL, N'add'),
  (N'mfg_manpower', 0, N'manpower_reclass_lakh', NULL, N'add'),
