@@ -59,6 +59,15 @@ PL_ADJ_KEYS = frozenset({
     "adj_pl_fin_bank_charges_lakh",
     "adj_pl_fin_fe_lakh",
     "adj_pl_tax_lakh",
+    # Client feedback (2026-11-28): a dedicated section-E override for 6 lines that already had a different,
+    # shared manual adjustment (manpower reclass / asset-sale reclass / Sales Promotion IC netting / other-income
+    # GL adjustment) -- additive, on top of the existing one, not a replacement for it.
+    "adj_pl_mfg_manpower_lakh",
+    "adj_pl_mfg_admin_lakh",
+    "adj_pl_sga_manpower_lakh",
+    "adj_pl_sga_sales_promo_lakh",
+    "adj_pl_other_non_op_income_lakh",
+    "adj_pl_extraordinary_expenses_lakh",
 })
 OPTIONAL_PREFIXES = ("cogs_rmpm:", "cogs_other:", "japan:", "exports_realloc:", "reclass_", "qty:", "plant_exp:", "adj_pl_")
 MAX_ABS_LAKH = 1.0e8          # sanity bound (INR 10 trillion); decimal(19,6) in SQL holds far more, but nothing real is near it

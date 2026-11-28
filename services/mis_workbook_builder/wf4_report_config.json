@@ -222,6 +222,14 @@
       "future_production_source": "Finance, on the Manual Entries tab",
       "status": "Finance input (optional, blank = 0)"
     },
+    "adj_pl_mfg_manpower_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Manpower Cost (Manufacturing)",
+      "source": "Finance, Manual Entries section E (client feedback 2026-11-28)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it), ON TOP of the existing HO-to-plant manpower reclass already wired to this line. Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
     "adj_pl_mfg_energy_lakh": {
       "value": 0.0,
       "label": "PL INR adjustment - Energy Cost",
@@ -246,11 +254,27 @@
       "future_production_source": "Finance, on the Manual Entries tab",
       "status": "Finance input (optional, blank = 0)"
     },
+    "adj_pl_mfg_admin_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Admin Overheads (Manufacturing)",
+      "source": "Finance, Manual Entries section E (client feedback 2026-11-28)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it), ON TOP of the existing asset-sale reclass already wired to this line. Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
     "adj_pl_mfg_conversion_lakh": {
       "value": 0.0,
       "label": "PL INR adjustment - Conversion Charges",
       "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
       "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_sga_manpower_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Manpower Cost (Selling & Administrative)",
+      "source": "Finance, Manual Entries section E (client feedback 2026-11-28)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it), ON TOP of the existing HO-to-plant manpower reclass already wired to this line. Blank/0 = none. Entered on the Manual Entries tab, section E.",
       "future_production_source": "Finance, on the Manual Entries tab",
       "status": "Finance input (optional, blank = 0)"
     },
@@ -294,6 +318,14 @@
       "future_production_source": "Finance, on the Manual Entries tab",
       "status": "Finance input (optional, blank = 0)"
     },
+    "adj_pl_sga_sales_promo_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Sales Promotion",
+      "source": "Finance, Manual Entries section E (client feedback 2026-11-28)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it), ON TOP of the existing Sales Promotion IC netting already wired to this line. Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
     "adj_pl_amortisation_lakh": {
       "value": 0.0,
       "label": "PL INR adjustment - Amortisation",
@@ -323,6 +355,22 @@
       "label": "PL INR adjustment - FE",
       "source": "Finance, Manual Entries section E (owner request 2026-11-26)",
       "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it). Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_other_non_op_income_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Other Non Operational Income",
+      "source": "Finance, Manual Entries section E (client feedback 2026-11-28)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it), ON TOP of the existing other-income GL / asset-sale-profit reclasses already wired to this line. Blank/0 = none. Entered on the Manual Entries tab, section E.",
+      "future_production_source": "Finance, on the Manual Entries tab",
+      "status": "Finance input (optional, blank = 0)"
+    },
+    "adj_pl_extraordinary_expenses_lakh": {
+      "value": 0.0,
+      "label": "PL INR adjustment - Extraordinary Expenses",
+      "source": "Finance, Manual Entries section E (client feedback 2026-11-28)",
+      "reason": "Optional cumulative year-to-date INR-lakh adjustment ADDED to this PL INR detail line (signed; negative reduces it), ON TOP of the existing asset-sale-loss reclasses already wired to this line. Blank/0 = none. Entered on the Manual Entries tab, section E.",
       "future_production_source": "Finance, on the Manual Entries tab",
       "status": "Finance input (optional, blank = 0)"
     },
@@ -652,6 +700,10 @@
           {
             "hardcode": "manpower_reclass_lakh",
             "op": "add"
+          },
+          {
+            "hardcode": "adj_pl_mfg_manpower_lakh",
+            "op": "add"
           }
         ],
         "budget_rows": [
@@ -787,6 +839,10 @@
           {
             "hardcode": "adj_ay27_residual_lakh",
             "op": "subtract"
+          },
+          {
+            "hardcode": "adj_pl_mfg_admin_lakh",
+            "op": "add"
           }
         ],
         "budget_rows": [
@@ -869,6 +925,10 @@
           {
             "hardcode": "manpower_reclass_lakh",
             "op": "subtract"
+          },
+          {
+            "hardcode": "adj_pl_sga_manpower_lakh",
+            "op": "add"
           }
         ],
         "budget_rows": [
@@ -1023,6 +1083,10 @@
           {
             "hardcode": "sales_promotion_ic_lakh",
             "op": "subtract"
+          },
+          {
+            "hardcode": "adj_pl_sga_sales_promo_lakh",
+            "op": "add"
           }
         ],
         "budget_rows": [
@@ -1281,8 +1345,9 @@
         "row_type": "DETAIL",
         "section": "Other Income",
         "components": [],
-        "zero": true,
-        "budget_rows": []
+        "hardcode": "other_income_gl_adj_lakh",
+        "budget_rows": [],
+        "note": "Client feedback (2026-11-28): row 71 was permanently 0 (no source at all), even though 'other_income_gl_adj_lakh' is already the client's own AT71 figure (tools/seed_manual_inputs.py reads it from PL INR!AT71 directly) and other_non_op_income (row 72) already subtracts this same value out of its own GL total (D-082, the client's own AT72 = '...-AT71+AZ23'). Row 71 now shows that carved-out figure directly, matching the client's sheet; row 72's existing subtraction already nets it out, so PBT/PAT are unchanged."
       },
       {
         "key": "other_non_op_income",
@@ -1304,6 +1369,10 @@
           {
             "hardcode": "adj_ay22_lakh",
             "op": "add"
+          },
+          {
+            "hardcode": "adj_pl_other_non_op_income_lakh",
+            "op": "add"
           }
         ],
         "budget_rows": [
@@ -1324,6 +1393,10 @@
           },
           {
             "hardcode": "adj_ay33_lakh",
+            "op": "add"
+          },
+          {
+            "hardcode": "adj_pl_extraordinary_expenses_lakh",
             "op": "add"
           }
         ],

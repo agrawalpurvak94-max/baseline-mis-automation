@@ -7,6 +7,9 @@ Contents (nothing invented -- every row comes from an existing, documented sourc
   A. YTD amounts: every entry of `poc_hardcodes` (wf4_report_config.json): Inter-company Sales USD, Meiji sales,
      Sales Promotion IC, the HO->plant manpower reclass (formerly typed into Mapping!B29), and the year-end adjustment
      reclasses (EPCG depreciation, asset-sale profit/loss ...). Values migrate unchanged.
+  F (added 2026-11-23, moved to the END of the sheet on client feedback 2026-11-28; was "A2", right after section A):
+     Typed reclasses -- amounts the client types into four lines' own AT formula (Direct COGS, Laboratory expenses,
+     Forwarding / Distribution, R & D Expenses). Same four inputs/keys, only the position in the sheet changed.
   B. Monthly FX rates (INR per USD), one per elapsed month, values as supplied by the owner/UI (blank = not entered).
   C. Items awaiting a customer decision (RMPM costs, sales register): listed as text only -- there is no input cell, so
      nothing can read an undefined value.
@@ -19,7 +22,7 @@ Contents (nothing invented -- every row comes from an existing, documented sourc
      Unit-7 Depreciation) -- the client's own hand-typed tweaks on that sheet (a +8 lakh Facility Maintenance figure
      and a Depreciation reclass referencing the client's own AY14/AY34 cells) have no GL-level source, so they are
      typed here and ADDED to the live formula on `Plant wise Exp` (mis_wf6a_plant_exp.py), never replacing it -- the
-     same "ADD, don't replace" convention as the A2 typed reclasses on PL INR.
+     same "ADD, don't replace" convention as the section F typed reclasses on PL INR.
 
   E  (added 2026-11-26, owner request): PL INR adjustments (optional) -- one yellow cell per PL INR DETAIL line that had no manual input,
      key `adj_pl_<line_key>_lakh` (PL_ADJ_PREFIX), cumulative YTD INR lakh, signed, ADDED to that line's engine value (SQL: ref.wf4_pl_inr_adjustment
@@ -110,7 +113,7 @@ def catalogue(current_period: str, plants: list | None = None, periods: list | N
         out.append({"skey": key, "speriod": current_period, "label": p.get("label") or key, "unit": "INR lakh", "kind": "YTD",
                     "default": float(p.get("value") or 0.0),
                     "group": (PL_ADJ_GROUP if key.startswith(PL_ADJ_PREFIX) else
-                  "A2. Typed reclasses - year to date (optional)" if key in RECLASS_LABELS else "A. Amounts entered by Finance - year to date"),
+                  "F. Typed reclasses - year to date (optional)" if key in RECLASS_LABELS else "A. Amounts entered by Finance - year to date"),
                     "purpose": f"{p.get('reason') or ''} Source: {p.get('source') or ''}".strip()})
     if plants:
         for key, nm in (("cogs_rmpm", "RM PM"), ("cogs_other", "Other COGS")):
@@ -210,19 +213,6 @@ def plan(wf4p: dict, plants: list | None = None) -> dict:
                      "amount": val, "status": stat, "skey": key, "speriod": cur, "unit": "INR lakh", "mand": "Yes",
                      "purpose": why, "feeds": _feeds(key, defs), "key": key})
         r += 1
-    if any(k in poc for k in RECLASS_LABELS):
-        r += 1
-        rows.append({"r": r, "kind": "section", "text": f"A2. Typed reclasses - year to date ({_period_label(cur) if cur else ''}) - optional; amounts the client types into a line's own formula (blank = 0)"})
-        r += 1
-        for key in [k for k in RECLASS_LABELS if k in poc]:
-            addr = f"'{SHEET}'!$C${r}"
-            val, stat = _resolve(saved, cur, key)
-            refs[f"hardcode:{key}"] = (addr, float(val or 0.0))
-            lbl, why = RECLASS_LABELS[key]
-            rows.append({"r": r, "kind": "input", "item": lbl, "period": f"YTD to {_period_label(cur) if cur else ''}",
-                         "amount": val, "status": stat, "skey": key, "speriod": cur, "unit": "INR lakh", "mand": "No",
-                         "purpose": why, "feeds": _feeds(key, defs), "key": key})
-            r += 1
     r += 1
     rows.append({"r": r, "kind": "section", "text": "B. Monthly exchange rates (INR per USD) - used by PL USD and BS PL Format"})
     r += 1
@@ -351,6 +341,21 @@ def plan(wf4p: dict, plants: list | None = None) -> dict:
                          "amount": val, "status": stat, "skey": key, "speriod": cur, "unit": "INR lakh", "mand": "No", "key": key,
                          "purpose": f"Cumulative YTD, INR lakh, ADDED to PL INR '{nm}' (row {st.ROW_MAP[lk]}). Negative reduces it. Blank = 0.",
                          "feeds": _feeds(key, defs)})
+            r += 1
+    if any(k in poc for k in RECLASS_LABELS):
+        # Client feedback (2026-11-28): moved to the LAST section of the sheet (was "A2", right after "A") --
+        # same four inputs, same keys, nothing else about them changed.
+        r += 1
+        rows.append({"r": r, "kind": "section", "text": f"F. Typed reclasses - year to date ({_period_label(cur) if cur else ''}) - optional; amounts the client types into a line's own formula (blank = 0)"})
+        r += 1
+        for key in [k for k in RECLASS_LABELS if k in poc]:
+            addr = f"'{SHEET}'!$C${r}"
+            val, stat = _resolve(saved, cur, key)
+            refs[f"hardcode:{key}"] = (addr, float(val or 0.0))
+            lbl, why = RECLASS_LABELS[key]
+            rows.append({"r": r, "kind": "input", "item": lbl, "period": f"YTD to {_period_label(cur) if cur else ''}",
+                         "amount": val, "status": stat, "skey": key, "speriod": cur, "unit": "INR lakh", "mand": "No",
+                         "purpose": why, "feeds": _feeds(key, defs), "key": key})
             r += 1
     return {"rows": rows, "refs": refs, "period": cur}
 

@@ -244,10 +244,12 @@ def write_statements(wb, wf4p: dict, manual_refs: dict, usd_rate_cells: dict | N
         ld, r = defs[key], row_of[key]
         rt, label = ld["row_type"], ld["label"]
         ws.write_string(r - 1, 0 if (rt == "SECTION_HEADER" or key in A_LABEL_KEYS) else B_COL, label)
-        if key in A_LABEL_KEYS:
+        if key in A_LABEL_KEYS or rt == "SECTION_HEADER":
             # Client feedback (2026-11-20): column A is ~0-width in the reference, so these totals' labels were
             # invisible (rows 74/78/82 reported as "text missing"). Duplicate the label into column B, which is the
-            # one visible label column every other line already uses.
+            # one visible label column every other line already uses. Client feedback (2026-11-28): the same defect
+            # hits the SECTION_HEADER rows (30 "Manufacturing Expenses:", 41 "Selling & Administrative:", 63
+            # "Finance:") -- they were never included in the original fix because that fix only covered A_LABEL_KEYS.
             ws.write_string(r - 1, B_COL, label)
         if rt == "SECTION_HEADER":
             continue

@@ -39,12 +39,25 @@ CFG_PATH = SB / "wf4_report_config.json"
 # the expected rows, written out (PL INR row order); a change to the rule must change this list on purpose
 EXPECTED = [
     (6, "direct_sales_inr"), (7, "direct_sales_usd"), (12, "ooi_rd"), (13, "ooi_toll"), (14, "ooi_export"), (16, "ooi_rmpm"),
-    (32, "mfg_energy"), (33, "mfg_facility"), (35, "mfg_consumables"), (37, "mfg_conversion"),
-    (43, "sga_communication"), (44, "sga_utilities"), (45, "sga_legal"), (46, "sga_admin"), (47, "sga_travelling"),
-    (59, "amortisation"), (64, "fin_interest"), (65, "fin_bank_charges"), (66, "fin_fe"), (76, "tax"),
+    (31, "mfg_manpower"), (32, "mfg_energy"), (33, "mfg_facility"), (35, "mfg_consumables"), (36, "mfg_admin"), (37, "mfg_conversion"),
+    (42, "sga_manpower"), (43, "sga_communication"), (44, "sga_utilities"), (45, "sga_legal"), (46, "sga_admin"), (47, "sga_travelling"),
+    (48, "sga_sales_promo"),
+    (59, "amortisation"), (64, "fin_interest"), (65, "fin_bank_charges"), (66, "fin_fe"),
+    (72, "other_non_op_income"), (73, "extraordinary_expenses"), (76, "tax"),
 ]
 EXPECTED_KEYS = [f"adj_pl_{k}_lakh" for _, k in EXPECTED]
 LINES = {l["key"]: l for l in CFG["pl_inr"]["lines"]}
+
+# V0036 (2026-11-26) seeded the original 20; V0037 (2026-11-28, client feedback) added these 6 more. Both lists are
+# in PL INR row order, same convention as EXPECTED itself; EXPECTED_KEYS == V0036_KEYS + V0037_KEYS re-sorted by row.
+_V0037_ROWS = {"mfg_manpower", "mfg_admin", "sga_manpower", "sga_sales_promo", "other_non_op_income", "extraordinary_expenses"}
+V0036_KEYS = [f"adj_pl_{k}_lakh" for _, k in EXPECTED if k not in _V0037_ROWS]
+V0037_KEYS = [f"adj_pl_{k}_lakh" for _, k in EXPECTED if k in _V0037_ROWS]
+
+# Client feedback (2026-11-28): these 6 lines already carried a different, shared manual adjustment (manpower
+# reclass, asset-sale reclass, Sales Promotion IC netting, other-income GL adjustment) before this change -- the
+# client explicitly asked for a SECOND, dedicated section-E override on top of that existing one, not a replacement.
+ALSO_HAS_OTHER_INPUT = {"mfg_manpower", "mfg_admin", "sga_manpower", "sga_sales_promo", "other_non_op_income", "extraordinary_expenses"}
 
 
 def _is_adj(a):
@@ -105,7 +118,8 @@ class TestWhichRowsGetAnInput:
     def test_the_rule_selects_exactly_the_expected_rows_in_pl_inr_order(self):
         rule = [(st.ROW_MAP[l["key"]], l["key"]) for l in CFG["pl_inr"]["lines"]
                 if l["row_type"] == "DETAIL" and not l.get("zero") and not l.get("hardcode")
-                and not any(a.get("hardcode") for a in l.get("adjustments", []) if not _is_adj(a))]
+                and (l["key"] in ALSO_HAS_OTHER_INPUT
+                     or not any(a.get("hardcode") for a in l.get("adjustments", []) if not _is_adj(a)))]
         assert sorted(rule) == EXPECTED
         assert [k for k in CFG["poc_hardcodes"] if k.startswith("adj_pl_")] == EXPECTED_KEYS
 
@@ -114,11 +128,17 @@ class TestWhichRowsGetAnInput:
         assert sorted(carrying) == EXPECTED
         for _, k in carrying:
             l = LINES[k]
-            assert l["row_type"] == "DETAIL" and not l.get("zero") and not l.get("hardcode") and l.get("components")
+            assert l["row_type"] == "DETAIL" and not l.get("zero") and not l.get("hardcode")
+            assert l.get("components") or k in ALSO_HAS_OTHER_INPUT   # extraordinary_expenses has no components of its own
             assert [a for a in l["adjustments"] if _is_adj(a)] == [{"hardcode": f"adj_pl_{k}_lakh", "op": "add"}]
-            # the pre-existing inputs are untouched: no non-adj_pl hardcode adjustment on these lines
-            assert not [a for a in l["adjustments"] if a.get("hardcode") and not _is_adj(a)]
-        # the lines that already had an input keep exactly their old adjustment list
+            other_hardcodes = [a for a in l["adjustments"] if a.get("hardcode") and not _is_adj(a)]
+            if k not in ALSO_HAS_OTHER_INPUT:
+                # the pre-existing inputs are untouched: no non-adj_pl hardcode adjustment on these lines
+                assert not other_hardcodes
+            else:
+                # client feedback (2026-11-28): these DO keep their pre-existing hardcode adjustment, on purpose
+                assert other_hardcodes
+        # the lines that already had an input and were NOT also given a section-E override keep exactly their old adjustment list
         for k in ("cogs_direct", "mfg_lab", "sga_forwarding", "sga_rd_expenses", "ooi_other", "depreciation"):
             assert not any(_is_adj(a) for a in LINES[k]["adjustments"])
 
@@ -126,8 +146,14 @@ class TestWhichRowsGetAnInput:
         plan, _, wf, _ = _render(_payload(PERIOD))
         rows = plan["rows"]
         sections = [r for r in rows if r["kind"] == "section"]
-        assert sections[-1]["text"].startswith("E. PL INR adjustments (INR lakh")
-        after = rows[rows.index(sections[-1]) + 1:]
+        e_section = next(r for r in sections if r["text"].startswith("E. PL INR adjustments (INR lakh"))
+        # Client feedback (2026-11-28): the four typed reclasses moved from "A2" (right after A) to a new section
+        # "F", now the LAST section in the sheet -- so E is no longer last, but its own rows are still the ones
+        # immediately following its own header, up to the next section header.
+        assert sections[-1]["text"].startswith("F. Typed reclasses")
+        e_idx = rows.index(e_section)
+        next_section_idx = next((i for i in range(e_idx + 1, len(rows)) if rows[i]["kind"] == "section"), len(rows))
+        after = rows[e_idx + 1:next_section_idx]
         assert [r["skey"] for r in after] == EXPECTED_KEYS and all(r["kind"] == "input" for r in after)
         assert [r["r"] for r in after] == sorted(r["r"] for r in after)
         ws = wf["Manual Entries"]
@@ -166,6 +192,13 @@ class TestTheWorkbookWiring:
         p = _payload(PERIOD)
         _, _, new_f, new_v = _render(p)
         plan_old, _, old_f, old_v = _render(_strip_new(p))
+        # Client feedback (2026-11-28): the four typed reclasses (section F) sit AFTER section E, so their own
+        # 'Manual Entries' address legitimately shifts between the two renders (E has rows in the new render,
+        # none in the stripped old one) -- normalize that one embedded address away before comparing these lines'
+        # own formulas, same as section E's own added term is already excluded above.
+        reclass_line_keys = {ld["key"] for ld in CFG["pl_inr"]["lines"]
+                              if any(str(a.get("hardcode") or "").startswith("reclass_") for a in (ld.get("adjustments") or []))}
+        addr_re = re.compile(r"'Manual Entries'!\$C\$\d+")
         for sh in ("PL INR ", "PL USD"):
             for row in old_f[sh].iter_rows():
                 for c in row:
@@ -174,12 +207,17 @@ class TestTheWorkbookWiring:
                     lk = next((k for k, r in st.ROW_MAP.items() if r == c.row), None)
                     if sh == "PL INR " and c.coordinate == f"AT{c.row}" and lk in {k for _, k in EXPECTED}:
                         assert nf.startswith(c.value) and nf[len(c.value):].startswith("+'Manual Entries'!$C$"), (c.coordinate, nf)
+                    elif lk in reclass_line_keys and isinstance(nf, str) and isinstance(c.value, str):
+                        assert addr_re.sub("ADDR", nf) == addr_re.sub("ADDR", c.value), (sh, c.coordinate, nf, c.value)
                     else:
                         assert nf == c.value, (sh, c.coordinate, nf, c.value)               # formulas: identical everywhere else
-        # every earlier Manual Entries address is unchanged (section E is last, nothing shifted)
+        # every Manual Entries address for a section BEFORE E (A/B/C/D) is unchanged by E being populated or not.
+        # Section F (the typed reclasses, client feedback 2026-11-28) sits AFTER E and so its own rows legitimately
+        # shift when E's row count changes between the two renders -- excluded from this check on purpose.
         plan_new = me.plan(p, plant.LABELS)
+        reclass_keys = {f"hardcode:{k}" for k in me.RECLASS_LABELS}
         for k, (addr, _) in plan_old["refs"].items():
-            if isinstance(k, str) and k.startswith("hardcode:"):
+            if isinstance(k, str) and k.startswith("hardcode:") and k not in reclass_keys:
                 assert plan_new["refs"][k][0] == addr
 
     def _assert_move(self, lk, signs, x=12.5):
@@ -266,9 +304,9 @@ class TestSqlSideReferenceData:
 class TestMigrationOnlyAdds:
     MIG = REPO / "sql" / "migrations" / "V0036__mis_pl_inr_line_adjustments.sql"
 
-    def test_v0036_is_the_next_number_crlf_and_purely_additive(self):
+    def test_v0036_is_crlf_and_purely_additive(self):
         names = sorted(p.name for p in (REPO / "sql" / "migrations").glob("V*.sql"))
-        assert [n for n in names if n.startswith("V0036")] == [self.MIG.name] and names[-1] == self.MIG.name
+        assert [n for n in names if n.startswith("V0036")] == [self.MIG.name]
         raw = self.MIG.read_bytes()
         assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
         code = "\n".join(l for l in raw.decode("utf-8").splitlines() if not l.lstrip().startswith("--"))
@@ -278,11 +316,12 @@ class TestMigrationOnlyAdds:
         assert set(stmts) <= {"INSERT", "IF NOT EXISTS", "GO"}
         assert set(re.findall(r"INSERT (\S+)", code)) == {"ref.parameter", "ref.manual_entry_key_prefix"}
 
-    def test_it_seeds_exactly_the_config_keys_as_zero_defaults_and_the_prefix_matches_them_but_no_required_key(self):
+    def test_it_seeds_exactly_its_own_20_keys_as_zero_defaults_and_the_prefix_matches_every_adj_pl_key_but_no_required_key(self):
         code = self.MIG.read_text(encoding="utf-8")
-        assert re.findall(r"\('wf4_(adj_pl_[a-z_0-9]+_lakh)', N'0'", code) == EXPECTED_KEYS
+        assert re.findall(r"\('wf4_(adj_pl_[a-z_0-9]+_lakh)', N'0'", code) == V0036_KEYS
         pref = re.search(r"\(N'(adj\\_pl\\_)', N'", code).group(1)
         rx = re.compile("^" + re.escape(pref.replace("\\_", "\x00")).replace("\x00", "_") + ".*$")   # LIKE 'adj\_pl\_%' ESCAPE '\'
+        # the ONE prefix row V0036 inserts covers every adj_pl_ key ever added, including V0037's later ones
         assert all(rx.match(k) for k in EXPECTED_KEYS)
         assert not any(rx.match(k) for k in me.REQUIRED | set(me.RECLASS_LABELS) | {"adj_plx_lakh"})
         r24 = (REPO / "sql" / "repeatable" / "R__24_mis_manual_input_procs.sql").read_text(encoding="utf-8")
@@ -294,6 +333,34 @@ class TestMigrationOnlyAdds:
         assert len(deletes) == 2 and "ref.manual_entry_key_prefix" in deletes[0] and "ref.parameter" in deletes[1]
         assert "DROP" not in rb.upper().replace("-- ", "").split("GO")[0] or "DROP TABLE" not in rb.upper()
         assert "ESCAPE N'\\'" in rb
+
+
+class TestMigrationV0037OnlyAdds:
+    """V0037 (2026-11-28, client feedback): 6 more section-E lines, same mechanism as V0036 -- no new key-prefix row needed."""
+    MIG = REPO / "sql" / "migrations" / "V0037__mis_pl_inr_line_adjustments_round2.sql"
+
+    def test_v0037_is_the_next_number_crlf_and_purely_additive(self):
+        names = sorted(p.name for p in (REPO / "sql" / "migrations").glob("V*.sql"))
+        assert [n for n in names if n.startswith("V0037")] == [self.MIG.name] and names[-1] == self.MIG.name
+        raw = self.MIG.read_bytes()
+        assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+        code = "\n".join(l for l in raw.decode("utf-8").splitlines() if not l.lstrip().startswith("--"))
+        for bad in ("DROP ", "ALTER ", "UPDATE ", "DELETE ", "TRUNCATE ", "CREATE OR ALTER", "EXEC "):
+            assert bad not in code.upper(), bad
+        stmts = re.findall(r"^(INSERT|IF NOT EXISTS|GO)\b", code, flags=re.M)
+        assert set(stmts) <= {"INSERT", "IF NOT EXISTS", "GO"}
+        assert set(re.findall(r"INSERT (\S+)", code)) == {"ref.parameter"}   # no new prefix row -- V0036's already covers it
+
+    def test_it_seeds_exactly_its_own_6_keys_as_zero_defaults(self):
+        code = self.MIG.read_text(encoding="utf-8")
+        assert re.findall(r"\('wf4_(adj_pl_[a-z_0-9]+_lakh)', N'0'", code) == V0037_KEYS
+
+    def test_a_rollback_script_exists_and_only_removes_what_v0037_added(self):
+        rb = (REPO / "sql" / "rollback" / "V0037_rollback.sql").read_text(encoding="utf-8")
+        deletes = [l for l in rb.splitlines() if l.startswith("DELETE")]
+        assert len(deletes) == 1 and "ref.parameter" in deletes[0]
+        assert "manual_entry_key_prefix" not in rb   # V0037 never touches the prefix row V0036 owns
+        assert "DROP" not in rb.upper().replace("-- ", "").split("GO")[0] or "DROP TABLE" not in rb.upper()
 
 
 class TestUploadPathAndCatalogue:
