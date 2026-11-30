@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -27,10 +28,19 @@ REQUIRED_TOP_LEVEL = [
     "sql/bootstrap/Initialize-MisDatabase.ps1", "sql/bootstrap/Initialize-MisDatabase.sql",
     "sql/migrate/Invoke-MisMigrate.ps1", "sql/tools/MisSqlClient.psm1",
     "deploy/docker-compose.yml", "deploy/Start-MIS-Pilot.ps1", "deploy/Stop-MIS-Pilot.ps1",
-    "finance-ui/app.py", "finance-ui/pipeline.py", "finance-ui/requirements.txt",
+    "tools/mis_tester_ui/app.py", "tools/mis_tester_ui/pipeline.py", "tools/mis_tester_ui/requirements.txt",
+    # the dependency closure the 1.0.0 package shipped without (see IMPORT SMOKE TEST below)
+    "tools/input_layout.py", "tools/raw_tb_assembly.py", "tools/sap_tb_normalise.py",
+    "tools/splice_budget_sheet.py", "tools/run_five_month_e2e_live.py",
+    "services/mis_workbook_builder/mis_wf1_inputs.py", "services/mis_workbook_builder/mis_wf0_raw_tb.py",
+    "services/mis_workbook_builder/mis_sap_stream.py", "services/mis_workbook_builder/wf5_report_config.json",
+    "tests/live_n8n/mis_wf0_live.py",
     "docs/DEPLOYMENT_GUIDE.md", "docs/DEPLOYMENT_CHECKLIST.md", "docs/IMAGE_VERSIONING.md",
 ]
-EXPECTED_MIGRATION_COUNT = 36
+# Bump DELIBERATELY, never to make a failing verify pass: this count is the guard against a package
+# that silently lost migrations. 36 -> 38 on 2026-11-30 for V0037/V0038 (the 2026-11-28 PL INR line
+# adjustments, commit 9c75cea), both confirmed present in sql/migrations and APPLIED to the pilot DB.
+EXPECTED_MIGRATION_COUNT = 38
 EXPECTED_REPEATABLE_COUNT = 30
 EXPECTED_WORKFLOW_COUNT = 12
 
@@ -154,7 +164,67 @@ def verify(pkg_root: str) -> list[str]:
         else:
             print(f"Image OK: {tag} -> {info['file']} (checksum verified above; RepoTags confirmed)")
 
+    problems.extend(import_smoke_test(pkg_root))
     return problems
+
+
+def import_smoke_test(pkg_root: str) -> list[str]:
+    """IMPORT SMOKE TEST -- does the packaged Finance UI actually load?
+
+    Every other check here compares the package against the manifest the BUILD ITSELF wrote, so a
+    module the UI imports but the build never copied is invisible to all of them. That is exactly
+    what happened: package 1.0.0 passed verification in full and could not start, because
+    `tools/mis_tester_ui` was copied without the 16 modules `pipeline.py` imports
+    (`ModuleNotFoundError: No module named 'input_layout'`, found 2026-11-30 only by extracting the
+    shipped package and importing it by hand).
+
+    So: import the packaged `pipeline` and `app` in a SUBPROCESS, from the extracted package, with
+    `-I` (isolated: no user site-packages, no inherited PYTHONPATH) so nothing from the build
+    machine's own checkout can satisfy an import the package is missing. A missing third-party
+    dependency (flask, openpyxl, ...) is reported separately as a SKIP, not a failure: those come
+    from `requirements.txt` at install time and are not the package's job to contain.
+    """
+    ui = os.path.join(pkg_root, "tools", "mis_tester_ui")
+    if not os.path.isdir(ui):
+        return ["Import smoke test: tools/mis_tester_ui is missing from the package."]
+    code = (
+        "import sys, traceback\n"
+        "sys.path.insert(0, '.')\n"
+        "try:\n"
+        "    import pipeline, app\n"
+        "    print('IMPORT_OK')\n"
+        "except ModuleNotFoundError as e:\n"
+        "    print('MISSING_MODULE:' + (e.name or '?'))\n"
+        "except Exception:\n"
+        "    traceback.print_exc()\n"
+        "    print('IMPORT_ERROR')\n"
+    )
+    try:
+        # -B / PYTHONDONTWRITEBYTECODE: importing must not leave __pycache__ behind INSIDE the
+        # package being verified -- that would add files the manifest does not list and make a
+        # second verification of the same extracted directory fail on this check's own litter.
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        r = subprocess.run([sys.executable, "-I", "-B", "-c", code], cwd=ui, capture_output=True,
+                           text=True, timeout=180, env=env)
+    except Exception as e:  # noqa: BLE001
+        return [f"Import smoke test could not be run: {e}"]
+    out = (r.stdout or "") + (r.stderr or "")
+    if "IMPORT_OK" in out:
+        print("Import OK: the packaged Finance UI imports cleanly (pipeline + app).")
+        return []
+    if "MISSING_MODULE:" in out:
+        name = out.split("MISSING_MODULE:", 1)[1].split()[0].strip()
+        third_party = {"flask", "openpyxl", "waitress", "pyodbc", "requests", "xlsxwriter",
+                       "python_calamine", "calamine", "jinja2", "werkzeug", "dotenv"}
+        if name.lower().replace("-", "_") in third_party:
+            print(f"Import SKIPPED: third-party dependency {name!r} is not installed on this "
+                  f"machine; it comes from requirements.txt at install time, not from the package.")
+            return []
+        return [f"Import smoke test FAILED: the packaged Finance UI cannot import {name!r}. "
+                f"It is a module of this project, so the package is incomplete -- add it to "
+                f"build_package.UI_RUNTIME_MODULES."]
+    return ["Import smoke test FAILED: the packaged Finance UI did not import. Output:\n"
+            + "\n".join("      " + line for line in out.strip().splitlines()[-15:])]
 
 
 def main() -> int:

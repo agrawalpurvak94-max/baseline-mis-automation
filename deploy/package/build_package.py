@@ -72,6 +72,37 @@ N8N_CREDENTIALS_NEEDED = [
 # customer-package content (a fresh customer install starts with none of this).
 UI_EXCLUDE_NAMES = {"__pycache__", "results", "logs", "app_server.log", "app_server.err.log", "mis-ui.pid"}
 
+# The Finance UI is NOT self-contained, and packaging only `tools/mis_tester_ui` shipped a UI that
+# could not even start. `pipeline.py` derives the repo root from its own location (three levels up)
+# and puts `<repo>/tools` and `<repo>/services/mis_workbook_builder` on sys.path, then imports from
+# both; it also launches two scripts BY PATH under that root, with cwd=<repo>
+# (`tools/run_five_month_e2e_live.py` for WF-1..WF-6, `tests/live_n8n/mis_wf0_live.py` for WF-0).
+#
+# Found 2026-11-30 by extracting the shipped 1.0.0 package and simply importing it:
+#     ModuleNotFoundError: No module named 'input_layout'
+# -- 16 modules short. No check had ever started the packaged UI; verify_package.py compared file
+# lists and hashes against the manifest the build itself wrote, so a missing dependency was
+# invisible to it. verify_package.py now imports the packaged UI (see IMPORT SMOKE TEST there).
+#
+# The package therefore MIRRORS THE REPO LAYOUT for exactly the modules the UI needs at runtime,
+# so pipeline.py's own path derivation resolves with no environment variable and no code change.
+# The list is the transitive import closure of the UI plus those two subprocess entry points; if a
+# module is added to that graph later, the build FAILS LOUDLY here rather than shipping it broken.
+UI_RUNTIME_MODULES = {
+    "tools": ["input_layout.py", "raw_tb_assembly.py", "sap_tb_normalise.py", "splice_budget_sheet.py",
+              "run_five_month_e2e_live.py", "run_ui_job_headless.py"],
+    os.path.join("services", "mis_workbook_builder"): [
+        "mis_format_profile.py", "mis_sap_stream.py", "mis_wf0_raw_tb.py", "mis_wf1_inputs.py",
+        "mis_wf4_workbook.py", "mis_wf5_workbook.py", "mis_wf6a_manual_entries.py",
+        "mis_wf6a_mapping.py", "mis_wf6a_pl_bs.py", "mis_wf6a_pl_statements.py",
+        "mis_wf6a_plant_sheets.py", "mis_wf6a_tb_current_month.py"],
+    os.path.join("tests", "live_n8n"): ["mis_wf0_live.py", "n8n_live.py"],
+}
+# Data those modules read at runtime, relative to services/mis_workbook_builder/ (the style profiles
+# and report configs the workbook writers load from beside their own __file__).
+UI_RUNTIME_DATA = ["format_profiles", "wf4_report_config.json", "wf5_report_config.json",
+                   "pl_inr_row_map.json"]
+
 
 def sha256_file(path: str) -> str:
     h = hashlib.sha256()
@@ -121,9 +152,34 @@ def build(version: str, out_root: str, skip_images: bool) -> str:
         if fn.endswith(".json"):
             shutil.copy2(os.path.join(REPO, "n8n", "workflows", fn), os.path.join(n8n_dst, fn))
 
-    print("3. Finance UI")
-    ui_dst = os.path.join(pkg_dir, "finance-ui")
+    print("3. Finance UI + every module it imports or launches at runtime (repo layout preserved)")
+    ui_dst = os.path.join(pkg_dir, "tools", "mis_tester_ui")
     copytree_filtered(os.path.join(REPO, "tools", "mis_tester_ui"), ui_dst, UI_EXCLUDE_NAMES)
+    for rel, files in UI_RUNTIME_MODULES.items():
+        dst = os.path.join(pkg_dir, rel)
+        os.makedirs(dst, exist_ok=True)
+        for fn in files:
+            src = os.path.join(REPO, rel, fn)
+            if not os.path.exists(src):
+                raise SystemExit(f"build_package: required runtime module is missing from the repo: {rel}/{fn}")
+            shutil.copy2(src, os.path.join(dst, fn))
+        print(f"   {rel}: {len(files)} module(s)")
+    wbb_dst = os.path.join(pkg_dir, "services", "mis_workbook_builder")
+    for name in UI_RUNTIME_DATA:
+        src = os.path.join(REPO, "services", "mis_workbook_builder", name)
+        if os.path.isdir(src):
+            copytree_filtered(src, os.path.join(wbb_dst, name))
+        elif os.path.exists(src):
+            shutil.copy2(src, os.path.join(wbb_dst, name))
+        else:
+            raise SystemExit(f"build_package: required runtime data is missing from the repo: {name}")
+    print(f"   services/mis_workbook_builder: {len(UI_RUNTIME_DATA)} data item(s)")
+    # pipeline.py's default SQL connection file is <repo>/secrets/mis_dev_app.connection.txt; the
+    # directory ships EMPTY (never a credential) and INSTALL.md says what to put in it.
+    os.makedirs(os.path.join(pkg_dir, "secrets"), exist_ok=True)
+    with open(os.path.join(pkg_dir, "secrets", "README.txt"), "w", encoding="utf-8") as f:
+        f.write("Put mis_dev_app.connection.txt here (see INSTALL.md step 4).\n"
+                "No credential is shipped in this package.\n")
 
     print("4. Deploy scripts + configuration templates")
     deploy_dst = os.path.join(pkg_dir, "deploy")
@@ -219,7 +275,9 @@ access is required on the target Windows Server once this package is copied ther
 | `sql/migrations/`, `sql/repeatable/` | Every V0001-V0036 + R__01-R__30 file -- applied by `sql/migrate/Invoke-MisMigrate.ps1` |
 | `sql/migrate/`, `sql/tools/` | The migration runner and its SQL client helper module |
 | `n8n/workflows/*.json` | 12 files -- only 8 are live (see "Workflow import" below); 4 are superseded and must NOT be imported |
-| `finance-ui/` | The Flask app (now served via waitress), `requirements.txt`, templates |
+| `tools/mis_tester_ui/` | The Flask app (now served via waitress), `requirements.txt`, templates |
+| `tools/*.py`, `services/mis_workbook_builder/`, `tests/live_n8n/` | The modules the Finance UI imports and the two scripts it launches. The repo layout is preserved on purpose: `pipeline.py` derives its root from its own location, so these must sit exactly here |
+| `secrets/` | Ships EMPTY. Put `mis_dev_app.connection.txt` here (step 4) |
 | `deploy/docker-compose.yml`, `.env.example` | Orchestration + the configuration template to copy to `.env` |
 | `deploy/Start-MIS-Pilot.ps1`, `Stop-MIS-Pilot.ps1`, `Test-MisDeploymentPaths.ps1` | Start/stop/pre-flight scripts |
 | `docs/*.md` | Deployment guide, checklist, image-versioning convention, n8n URL centralisation (superseded notice included) |
@@ -309,7 +367,7 @@ so every command below uses `--profile with-n8n`. The image is pinned to **2.29.
    select the matching credential created in step 7 by name. Activate WF-1 through WF-5 first,
    then WF-6 last (an Execute-Workflow caller must be activated after the workflow it calls, per
    this project's own documented n8n behaviour).
-9. **Finance UI**: `finance-ui\\Run MIS Tester.bat` (now served by waitress; `GET /healthz` reports
+9. **Finance UI**: `tools\\mis_tester_ui\\Run MIS Tester.bat` (now served by waitress; `GET /healthz` reports
    File Service/Builder/n8n/SQL reachability). Point `MIS_SQL_CONN_FILE` at the step-3 file (the
    Finance UI connects as `mis_dev_app`, a different login from n8n's own `mis_n8n_app`).
 10. **Smoke test**: `curl http://127.0.0.1:5151/healthz` (expect `{{"status":"ok"}}`), then run one
@@ -365,14 +423,14 @@ backup/restore is explicitly the customer's own existing process; see `docs/DEPL
 ## Finance UI
 
 Stop the waitress process (close its console window, or `Stop-Process` the Python process bound to
-the configured port) and remove the `finance-ui` directory. No persistent state outside
-`finance-ui\\results\\` (local job history, safe to keep or delete) and the log files under
-`finance-ui\\logs\\`.
+the configured port) and remove the package directory. No persistent state outside
+`tools\\mis_tester_ui\\results\\` (local job history, safe to keep or delete) and the log files
+under `tools\\mis_tester_ui\\logs\\`.
 
 ## Configuration
 
 `.env` and any generated secrets/certificate files are the only files this install process writes
-outside the package directory and the `finance-ui` folder; delete them to fully remove the
+outside the package directory and the `tools\\mis_tester_ui` folder; delete them to fully remove the
 configuration. The package directory itself (`sql/`, `n8n/`, `deploy/`, `docs/`) is read-only
 source material and can simply be deleted.
 """
