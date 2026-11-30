@@ -456,6 +456,119 @@ def analyse_sap(b: bytes, source: str, aliases: dict, scan_rows: int = DEFAULT_S
     return (result, m) if return_matrix else result
 
 
+# ---------------------------------------------------------------------------------------------
+# Profit Centre pre-check (2026-11-30)
+# ---------------------------------------------------------------------------------------------
+# WF-0.1 raises a BLOCKING WF0_INVALID_PROFIT_CENTRE finding for every transaction row whose Profit
+# Centre is blank or outside the approved 15, and then refuses to release the run. That is correct --
+# a cost with no profit centre cannot be allocated to a plant, and the trial balance DOES include it
+# (verified 2026-11-30 on the customer's own September files: GL 5501720 TB accumulated 15,052,338.63
+# == the cumulative FBL3N total INCLUDING the blank rows, likewise GL 6508100 at 98,825,540.00), so
+# dropping such a row would silently put the plant columns out of balance against column K.
+#
+# The problem was WHEN it was reported: only after WF-0.1 had parsed a 220k-row export, minutes into a
+# submission, in a findings sheet. This check applies WF-0.1's own rule to the matrix analyse_sap has
+# ALREADY read, so Finance is told at upload time, in plain words, with the document numbers they need
+# to fix it in SAP. It changes no business rule and relaxes nothing: the same rows that block here are
+# exactly the rows WF-0.1 would block on.
+APPROVED_PROFIT_CENTRES = tuple(wf1.UNIT_ORDER)   # == ref.approved_profit_centre (both 15, compared 2026-11-30)
+
+
+def _col_index(letter: str) -> int:
+    n = 0
+    for ch in letter:
+        n = n * 26 + (ord(ch.upper()) - 64)
+    return n
+
+
+def profit_centre_check(m: list[list], rep: dict, source: str, what: str,
+                        approved: tuple[str, ...] = APPROVED_PROFIT_CENTRES) -> dict | None:
+    """-> None when every transaction row carries an approved Profit Centre (nothing to say), else a
+    report of the offending rows grouped by G/L account. Never raises: the caller decides."""
+    cols = rep.get("columns") or {}
+    if "profit_centre" not in cols or SAP_KEY_FIELD not in cols:
+        return None
+    pc_c, gl_c = _col_index(cols["profit_centre"]), _col_index(cols[SAP_KEY_FIELD])
+    amount_field = SAP_AMOUNT_FIELDS.get(source, [None])[0]
+    am_c = _col_index(cols[amount_field]) if amount_field in cols else None
+    date_c = _col_index(cols["posting_date"]) if "posting_date" in cols else None
+    h = rep["header_row"]
+    # DocumentNo is not in ref.sap_header_alias (WF-0 does not map it), but it is what Finance needs to
+    # find the posting in SAP, so it is located directly off the header row when it is there.
+    hnorm = [norm(v) for v in (m[h - 1] if h <= len(m) else [])]
+    doc_c = next((c for c, n in enumerate(hnorm, 1) if n in ("documentno", "document no", "document number")), None)
+
+    bad = []
+    for r in range(h + 1, len(m) + 1):
+        gv = gl_value(_cell(m, r, gl_c))
+        if gv is None or not (GL_MIN <= gv <= GL_MAX):
+            continue                                   # a non-transaction row; WF-0 excludes it anyway
+        raw = _cell(m, r, pc_c)
+        if _plant_code(raw) in approved:
+            continue
+        amt = _cell(m, r, am_c) if am_c else None
+        bad.append({"row": r, "gl": gv,
+                    "value": "" if _blank(raw) else str(raw).strip(),
+                    "amount": float(str(amt).replace(",", "")) if is_number(amt) else None,
+                    "document": "" if (doc_c is None or _blank(_cell(m, r, doc_c))) else str(_cell(m, r, doc_c)).strip(),
+                    "posting_date": "" if (date_c is None or _blank(_cell(m, r, date_c))) else str(_cell(m, r, date_c)).strip()})
+    if not bad:
+        return None
+
+    groups = {}
+    for x in bad:
+        g = groups.setdefault(x["gl"], {"gl": x["gl"], "rows": [], "net": 0.0, "unknown_amount": False})
+        g["rows"].append(x)
+        if x["amount"] is None:
+            g["unknown_amount"] = True
+        else:
+            g["net"] += x["amount"]
+    for g in groups.values():
+        # a group whose rows cancel out exactly (the month-end FX revaluation pairs on GL 6508100 are
+        # the real example) carries no value into the plant columns; one that does not is real money
+        g["nets_to_zero"] = (not g["unknown_amount"]) and abs(g["net"]) < 0.005
+    return {"what": what, "source": source, "blank": sum(1 for x in bad if not x["value"]),
+            "unapproved": sum(1 for x in bad if x["value"]), "rows": bad,
+            "groups": [groups[k] for k in sorted(groups)], "approved": list(approved)}
+
+
+def profit_centre_messages(rep: dict) -> list[str]:
+    """Plain English for the Finance UI: what is wrong, which documents, and what to do about it."""
+    what, out = rep["what"], []
+    n = len(rep["rows"])
+    parts = []
+    if rep["blank"]:
+        parts.append(f"{rep['blank']} with no Profit Centre at all")
+    if rep["unapproved"]:
+        parts.append(f"{rep['unapproved']} with a Profit Centre that is not one of the {len(rep['approved'])} approved plants")
+    out.append(f"{what}: {n} posting(s) cannot be assigned to a plant - " + " and ".join(parts) +
+               ". The MIS splits every cost across plants using the Profit Centre, so these postings have "
+               "nowhere to go and the run was not started. Nothing was changed and nothing was left out.")
+
+    for g in rep["groups"]:
+        rows = g["rows"]
+        shown = "; ".join(
+            (f"document {x['document']}" if x["document"] else f"row {x['row']}")
+            + (f" of {x['posting_date']}" if x["posting_date"] else "")
+            + (f", {x['amount']:,.2f}" if x["amount"] is not None else "")
+            for x in rows[:6])
+        more = f" and {len(rows) - 6} more" if len(rows) > 6 else ""
+        if g["nets_to_zero"]:
+            out.append(f"{what}: G/L {g['gl']} - {len(rows)} posting(s) that cancel each other out exactly "
+                       f"(they add up to 0.00), so no value is at stake, but they still need a Profit Centre "
+                       f"before the run can go ahead: {shown}{more}.")
+        else:
+            out.append(f"{what}: G/L {g['gl']} - {len(rows)} posting(s) worth {g['net']:,.2f} in total that are "
+                       f"not reaching any plant: {shown}{more}.")
+
+    out.append(f"{what}: what to do - open each document above in SAP, set its Profit Centre to one of "
+               f"{', '.join(rep['approved'])}, then download the export again and upload it here. "
+               f"If a posting genuinely belongs to no single plant (a Head Office cost, for example), tell the "
+               f"MIS team which plant it should go to - it will not be guessed, because that would change the "
+               f"plant-wise figures without anyone deciding it.")
+    return out
+
+
 def sap_copy(b: bytes, rep: dict, matrix: list[list] | None = None) -> tuple[bytes, dict]:
     """WF-0's copy with only leading title/blank rows removed; every other row and column kept verbatim.
     `matrix`, when given, must be the exact matrix analyse_sap() already read from these same bytes (via

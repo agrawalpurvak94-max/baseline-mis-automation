@@ -52,6 +52,7 @@ import mis_wf0_raw_tb      # noqa: E402  (WF-0 intake -- same code as the builde
 import mis_sap_stream      # noqa: E402  (the shared streaming SAP reader WF-0's intake uses)
 import mis_wf1_inputs      # noqa: E402  (WF-1 15 structural checks -- same code as the builder container)
 import raw_tb_assembly     # noqa: E402
+import sap_tb_normalise    # noqa: E402  (raw SAP 'G/L Account Balances' download -> the RAW TB A:M contract)
 import splice_budget_sheet  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -892,6 +893,64 @@ def _canonical(kind_name: str, period: str) -> str:
     return f"MIS_{kind_name}_{period}.xlsx"
 
 
+def _normalise_sap_tb(job: dict, paths: dict, sap_tb, errors: list) -> tuple:
+    """Converts a raw SAP 'G/L Account Balances' download into the RAW TB A:M contract, in place.
+
+    Returns the (name, bytes) the rest of validate_fullsap should use. The uploaded file is preserved
+    beside the converted one (raw-tb.source.xlsx) and its own SHA-256 stays on the submission record --
+    only the WORKING copy at raw-tb.xlsx is replaced, which is what every downstream step reads
+    (the Budget probe via paths['raw-tb'], WF-0 via wf0_input_path, then raw_tb_assembly).
+
+    A file that is already in the A:M contract is returned unchanged and nothing is written.
+    """
+    name, b = sap_tb
+    try:
+        conv = sap_tb_normalise.normalise(b)
+    except sap_tb_normalise.NormaliseError as e:
+        errors.extend(f"SAP trial balance: {p}" for p in e.problems)
+        return sap_tb
+    except Exception as e:  # noqa: BLE001  -- an unreadable workbook; the normal checks say it better
+        job.setdefault("layout", {})["SAP trial balance"] = {"conversion_skipped": str(e)}
+        return sap_tb
+    if conv is None:
+        return sap_tb
+    converted, report = conv
+    jd = os.path.join(job_dir(job["job_id"]), "inputs")
+    with open(os.path.join(jd, "raw-tb.source.xlsx"), "xb") as f:   # the upload, kept exactly as received
+        f.write(b)
+    with open(paths["raw-tb"], "wb") as f:                          # the working copy every step reads
+        f.write(converted)
+    for rec in job["inputs"]:
+        if rec["role"] == "raw-tb":
+            rec["converted"] = {"from": "SAP G/L Account Balances download", "sha256": sha256(converted),
+                                "bytes": len(converted), "gl_rows": report["gl_rows"],
+                                "excluded": report["excluded"], "source_path": os.path.join(jd, "raw-tb.source.xlsx")}
+    job.setdefault("layout", {})["SAP trial balance (conversion)"] = report
+    job["validation"]["info"].extend(sap_tb_normalise.messages(report))
+    # A converted file carries no "TRIAL BALANCE - DD.MM.YYYY" title, so _period_warning's cross-check
+    # cannot fire for it. SAP's own "Reporting Periods" banner is the better evidence and says the same
+    # thing, so the period IS still cross-checked -- it is never silently skipped.
+    rp = report.get("reporting_period")
+    if rp is None:
+        job["validation"]["warnings"].append(
+            "SAP trial balance: the download carries no 'Reporting Periods' line, so the reporting period "
+            f"{job['period']} could not be cross-checked against the file.")
+    elif rp["period"] != job["period"]:
+        job["validation"]["errors"].append(
+            f"SAP trial balance: this download is for {rp['period']}, not the reporting period {job['period']} "
+            f"you selected (it says '{rp['text']}'). Nothing was started.")
+    else:
+        job["validation"]["info"].append(
+            f"SAP trial balance: the download states '{rp['text']}', which matches the reporting period "
+            f"{job['period']}.")
+        if rp["first_period"] != 1:
+            job["validation"]["warnings"].append(
+                f"SAP trial balance: this download starts at fiscal period {rp['first_period']}, not 01. Every "
+                f"month supplied so far was pulled cumulatively from 01, and the RAW TB format assumes that; "
+                f"a part-year pull would change what the monthly columns mean.")
+    return (name, converted)
+
+
 def validate_fullsap(job: dict, fbl3n, ke5z, sap_tb, budget) -> dict:
     v, errors = job["validation"], job["validation"]["errors"]
     slots = [("FBL3N export", fbl3n), ("KE5Z export", ke5z), ("SAP trial balance", sap_tb), ("Budget", budget)]
@@ -911,6 +970,15 @@ def validate_fullsap(job: dict, fbl3n, ke5z, sap_tb, budget) -> dict:
     # work can change the answers below (2026-11-26 -- see preflight()).
     if not preflight(job):
         return _finish_validation(job, files_checked=False)
+
+    # The SAP trial balance may be the raw SAP 'G/L Account Balances' download (RFSSLD00) rather than the
+    # A:M sheet Finance prepare by hand. Convert it HERE, before any check reads it, so WF-0's own alias
+    # check, the A:M contract check, the Budget probe and raw_tb_assembly all see the one layout this
+    # project has validated. A file already in the A:M contract is passed through untouched (plan() -> None).
+    # The upload itself is never modified: it stays on disk as raw-tb.source.xlsx with its own hash.
+    sap_tb = _normalise_sap_tb(job, paths, sap_tb, errors)
+    if errors:
+        return _finish_validation(job)
 
     try:
         aliases = sap_header_aliases()
@@ -969,6 +1037,15 @@ def validate_fullsap(job: dict, fbl3n, ke5z, sap_tb, budget) -> dict:
             continue
         v["info"].append(f"{label}: {pr['rows_in_file']} rows on worksheet '{rep['sheet']}' "
                          f"(identified as {kind_name}).")
+        # WF-0.1 blocks a posting with no usable Profit Centre, but only after it has parsed the whole
+        # export -- minutes in, in a findings sheet. Apply WF-0.1's own rule to the matrix already read,
+        # so Finance is told now, in plain words, with the document numbers. Same rows, same verdict,
+        # nothing relaxed; see input_layout.profit_centre_check.
+        pc_rep = input_layout.profit_centre_check(matrix, rep, source, label)
+        if pc_rep is not None:
+            rec["profit_centre"] = {k: pc_rep[k] for k in ("blank", "unapproved", "groups")}
+            errors.extend(input_layout.profit_centre_messages(pc_rep))
+            continue
         existing = os.path.join(CFG["input_dir"], canonical)
         if os.path.exists(existing):
             with open(existing, "rb") as f:
