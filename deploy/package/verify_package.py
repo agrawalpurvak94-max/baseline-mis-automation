@@ -187,11 +187,31 @@ def import_smoke_test(pkg_root: str) -> list[str]:
     ui = os.path.join(pkg_root, "tools", "mis_tester_ui")
     if not os.path.isdir(ui):
         return ["Import smoke test: tools/mis_tester_ui is missing from the package."]
+    # Importing the UI alone is NOT enough. The UI launches two scripts as SUBPROCESSES -- the WF-0
+    # driver (tests/live_n8n/mis_wf0_live.py) and the WF-1..WF-6 runner
+    # (tools/run_five_month_e2e_live.py) -- and a module missing from THOSE only shows up when a
+    # customer presses Run. mis_wf0_live.py imports build_mis_wf0/_v2 from n8n/, which the first
+    # version of this packaging fix did not ship; importing pipeline+app could never have caught it.
+    # So every entry point the install depends on is imported here, each from its own directory.
+    entry_points = [
+        (ui, "pipeline, app", "Finance UI"),
+        (os.path.join(pkg_root, "tests", "live_n8n"), "mis_wf0_live", "WF-0 driver"),
+        (os.path.join(pkg_root, "tools"), "run_five_month_e2e_live", "WF-1..WF-6 runner"),
+    ]
+    problems: list[str] = []
+    for cwd, modules, label in entry_points:
+        problems.extend(_import_one(cwd, modules, label))
+    return problems
+
+
+def _import_one(cwd: str, modules: str, label: str) -> list[str]:
+    if not os.path.isdir(cwd):
+        return [f"Import smoke test ({label}): {cwd} is missing from the package."]
     code = (
         "import sys, traceback\n"
         "sys.path.insert(0, '.')\n"
         "try:\n"
-        "    import pipeline, app\n"
+        f"    import {modules}\n"
         "    print('IMPORT_OK')\n"
         "except ModuleNotFoundError as e:\n"
         "    print('MISSING_MODULE:' + (e.name or '?'))\n"
@@ -199,6 +219,7 @@ def import_smoke_test(pkg_root: str) -> list[str]:
         "    traceback.print_exc()\n"
         "    print('IMPORT_ERROR')\n"
     )
+    ui = cwd
     try:
         # -B / PYTHONDONTWRITEBYTECODE: importing must not leave __pycache__ behind INSIDE the
         # package being verified -- that would add files the manifest does not list and make a
@@ -207,23 +228,23 @@ def import_smoke_test(pkg_root: str) -> list[str]:
         r = subprocess.run([sys.executable, "-I", "-B", "-c", code], cwd=ui, capture_output=True,
                            text=True, timeout=180, env=env)
     except Exception as e:  # noqa: BLE001
-        return [f"Import smoke test could not be run: {e}"]
+        return [f"Import smoke test ({label}) could not be run: {e}"]
     out = (r.stdout or "") + (r.stderr or "")
     if "IMPORT_OK" in out:
-        print("Import OK: the packaged Finance UI imports cleanly (pipeline + app).")
+        print(f"Import OK: {label} imports cleanly ({modules}).")
         return []
     if "MISSING_MODULE:" in out:
         name = out.split("MISSING_MODULE:", 1)[1].split()[0].strip()
         third_party = {"flask", "openpyxl", "waitress", "pyodbc", "requests", "xlsxwriter",
                        "python_calamine", "calamine", "jinja2", "werkzeug", "dotenv"}
         if name.lower().replace("-", "_") in third_party:
-            print(f"Import SKIPPED: third-party dependency {name!r} is not installed on this "
-                  f"machine; it comes from requirements.txt at install time, not from the package.")
+            print(f"Import SKIPPED ({label}): third-party dependency {name!r} is not installed on "
+                  f"this machine; it comes from requirements.txt at install time, not the package.")
             return []
-        return [f"Import smoke test FAILED: the packaged Finance UI cannot import {name!r}. "
-                f"It is a module of this project, so the package is incomplete -- add it to "
+        return [f"Import smoke test FAILED ({label}): cannot import {name!r}. It is a module of "
+                f"this project, so the package is incomplete -- add it to "
                 f"build_package.UI_RUNTIME_MODULES."]
-    return ["Import smoke test FAILED: the packaged Finance UI did not import. Output:\n"
+    return [f"Import smoke test FAILED ({label}): did not import. Output:\n"
             + "\n".join("      " + line for line in out.strip().splitlines()[-15:])]
 
 

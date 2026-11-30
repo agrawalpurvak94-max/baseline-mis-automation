@@ -97,6 +97,12 @@ UI_RUNTIME_MODULES = {
         "mis_wf6a_mapping.py", "mis_wf6a_pl_bs.py", "mis_wf6a_pl_statements.py",
         "mis_wf6a_plant_sheets.py", "mis_wf6a_tb_current_month.py"],
     os.path.join("tests", "live_n8n"): ["mis_wf0_live.py", "n8n_live.py"],
+    # mis_wf0_live.py (the WF-0 driver the UI launches for Phase 0) imports these at MODULE level,
+    # and n8n_live.py imports build_opmis. Missed on the first pass because the closure was computed
+    # without n8n/ on the search path, so they looked like third-party packages. Without them Phase 0
+    # dies with ModuleNotFoundError on the customer's very first Full MIS run -- found 2026-11-30 by
+    # listing the UI's real third-party imports and noticing three that were nothing of the kind.
+    "n8n": ["build_mis_wf0.py", "build_mis_wf0_v2.py", "build_opmis.py"],
 }
 # Data those modules read at runtime, relative to services/mis_workbook_builder/ (the style profiles
 # and report configs the workbook writers load from beside their own __file__).

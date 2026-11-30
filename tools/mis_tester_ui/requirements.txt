@@ -1,3 +1,12 @@
+# Finance UI runtime dependencies.
+#
+# flask / pyodbc / xlsxwriter were MISSING from this file until 2026-11-30: they happened to be
+# installed on the dev laptop, so nothing here ever noticed. A customer following INSTALL.md
+# (pip install -r requirements.txt, then start the UI) would have hit ModuleNotFoundError: flask
+# on the very first launch. Lower bounds are the versions this project is actually running.
+flask>=3.1
 openpyxl>=3.1
+pyodbc>=5.2
 python-calamine>=0.9.1
 waitress>=3.0
+xlsxwriter>=3.2
